@@ -132,6 +132,9 @@ def translate_one(chapter: dict[str, Any], settings: Settings, glossary: Glossar
     try:
         send_translation(
             settings.reader_server_url,
+            settings.reader_api_token,
+            settings.reader_book_id,
+            settings.reader_book_title,
             result,
             timeout=settings.reader_server_timeout,
             max_retries=0,
@@ -158,6 +161,9 @@ def translate_one(chapter: dict[str, Any], settings: Settings, glossary: Glossar
         try:
             send_glossary(
                 settings.reader_server_url,
+                settings.reader_api_token,
+                settings.reader_book_id,
+                settings.reader_book_title,
                 glossary.terms,
                 timeout=settings.reader_server_timeout,
             )
@@ -219,6 +225,11 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings) -> int:
                             f"[yellow]Chapter {chapter['id']} was saved locally but reader sync failed: "
                             f"{result['reader_sync_error']}[/yellow]"
                         )
+                    if result.get("reader_glossary_sync_status") == "error":
+                        console.print(
+                            f"[yellow]Glossary was not synchronized: "
+                            f"{result['reader_glossary_sync_error']}[/yellow]"
+                        )
                     progress.update(
                         task,
                         last=durations[-1],
@@ -253,6 +264,11 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings) -> int:
                                 console.print(
                                     f"[yellow]Chapter {chapter['id']} was saved locally but reader sync failed: "
                                     f"{result['reader_sync_error']}[/yellow]"
+                                )
+                            if result.get("reader_glossary_sync_status") == "error":
+                                console.print(
+                                    f"[yellow]Glossary was not synchronized: "
+                                    f"{result['reader_glossary_sync_error']}[/yellow]"
                                 )
                             progress.update(
                                 task,

@@ -37,6 +37,9 @@ GLOSSARY_ENABLED=true
 GLOSSARY_AUTO_UPDATE=true
 READER_SERVER_URL=http://127.0.0.1:8080
 READER_SERVER_TIMEOUT=10
+READER_API_TOKEN=replace-with-token-created-by-reader
+READER_BOOK_ID=defiance-of-the-fall-1
+READER_BOOK_TITLE=Defiance of the Fall, Book 1
 ```
 
 При автоматическом обновлении глоссария перевод всегда выполняется последовательно. Установите `GLOSSARY_AUTO_UPDATE=false`, если требуется настроенная параллельность. Увеличение параллельности может привести к ограничениям провайдера.
@@ -114,7 +117,7 @@ python export.py --allow-partial --output book.partial.ru.epub
 
 ## Синхронизация с веб-ридером
 
-Автономный сервер находится в соседнем каталоге `reader/` и может быть развёрнут на другом компьютере.
+Автономный сервер находится в соседнем каталоге `reader/` и может быть развёрнут на другом компьютере. Сначала создайте на сервере API-токен командой `python server.py --create-api-token translator`, затем укажите токен, уникальный идентификатор книги и её отображаемое название в `.env`.
 
 После каждого нового перевода `translate.py` автоматически отправляет готовый JSON на `READER_SERVER_URL`. Сначала результат атомарно сохраняется локально, поэтому недоступность ридера не приводит к потере перевода. Статус отправки сохраняется в полях `reader_sync_status`, `reader_synced_at` или `reader_sync_error`.
 
@@ -129,6 +132,12 @@ python sync.py --all
 
 ```bash
 python sync.py --all --server http://192.168.1.15:8080
+```
+
+Для разового переопределения книги и токена:
+
+```bash
+python sync.py --all --token TOKEN --book-id defiance-1 --book-title "Defiance of the Fall, Book 1"
 ```
 
 `sync.py --all` отправляет главы по одной, поэтому размер всей книги не ограничен максимальным размером одного HTTP-запроса.

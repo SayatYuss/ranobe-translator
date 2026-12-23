@@ -9,100 +9,202 @@
     :root { font-family: Georgia, serif; color-scheme: light dark; }
     * { box-sizing: border-box; }
     body { margin: 0; background: #f5f1e8; color: #25221d; }
+    button, input, select { min-height: 2.6rem; padding: .5rem .7rem; border: 1px solid #9e927f; border-radius: .45rem; background: #fffaf0; color: inherit; font: 600 .92rem system-ui, sans-serif; }
+    button { cursor: pointer; }
+    button.active, .primary { background: #594936; color: white; }
+    .hidden { display: none !important; }
+    .auth { width: min(25rem, calc(100% - 2rem)); margin: 10vh auto; padding: 1.5rem; background: #fffaf0; border: 1px solid #c9bead; border-radius: .8rem; }
+    .auth form { display: grid; gap: .8rem; }
+    .auth input { width: 100%; }
+    .auth-switch { margin-top: 1rem; font: .9rem system-ui, sans-serif; }
     header { position: sticky; top: 0; z-index: 2; padding: .65rem; background: #ece5d8ee; backdrop-filter: blur(8px); border-bottom: 1px solid #c9bead; }
-    .toolbar { max-width: 52rem; margin: auto; display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; }
-    select, button, .file-label { min-height: 2.5rem; padding: .45rem .65rem; border: 1px solid #9e927f; border-radius: .45rem; background: #fffaf0; color: inherit; font: 600 .9rem system-ui, sans-serif; }
-    select { flex: 1 1 16rem; min-width: 0; }
-    button, .file-label { cursor: pointer; }
-    button.active { background: #594936; color: white; }
-    input[type=file] { display: none; }
-    main { max-width: 46rem; margin: auto; padding: 1.4rem 1.1rem 6rem; }
+    .toolbar { max-width: 58rem; margin: auto; display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; }
+    .toolbar select { flex: 1 1 15rem; min-width: 0; }
+    .jump { display: flex; gap: .3rem; }
+    .jump input { width: 6rem; }
+    #status { min-height: 1.3rem; max-width: 58rem; margin: .35rem auto 0; font: .85rem system-ui, sans-serif; }
+    .library { max-width: 58rem; margin: auto; padding: 1.2rem; }
+    .library-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+    .book-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; }
+    .book-card { padding: 1rem; text-align: left; background: #fffaf0; border: 1px solid #c9bead; border-radius: .7rem; }
+    .book-card strong { display: block; font: 700 1.1rem Georgia, serif; margin-bottom: .5rem; }
+    .book-card span { font: .85rem system-ui, sans-serif; opacity: .75; }
+    main.reader { max-width: 46rem; margin: auto; padding: 1.4rem 1.1rem 6rem; }
     h1 { font-size: clamp(1.45rem, 5vw, 2.1rem); line-height: 1.2; }
     #text { font-size: clamp(1.1rem, 4.2vw, 1.32rem); line-height: 1.72; }
-    #text p { margin: 0 0 1.15em; scroll-margin-top: 5rem; }
-    #status { min-height: 1.4rem; max-width: 52rem; margin: .35rem auto 0; font: .85rem system-ui, sans-serif; }
+    #text p { margin: 0 0 1.15em; scroll-margin-top: 6rem; }
     dialog { width: min(42rem, calc(100% - 1.5rem)); max-height: 80vh; border: 1px solid #9e927f; border-radius: .6rem; }
     dialog::backdrop { background: #0008; }
     .glossary-row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid #aaa6; }
     .dialog-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; background: Canvas; }
+    .error { color: #b42318; }
     @media (prefers-color-scheme: dark) {
       body { background: #171512; color: #e8e1d6; }
       header { background: #24201be8; border-color: #51493e; }
-      select, button, .file-label { background: #2d2822; border-color: #716657; }
+      button, input, select, .auth, .book-card { background: #2d2822; border-color: #716657; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <div class="toolbar">
-      <button id="previous" title="Предыдущая глава">←</button>
-      <select id="chapters" aria-label="Глава"></select>
-      <button id="next" title="Следующая глава">→</button>
-      <button id="russian" class="active">RU</button>
-      <button id="english">EN</button>
-      <button id="show-glossary">Глоссарий</button>
-      <label class="file-label">Загрузить JSON<input id="upload" type="file" accept="application/json,.json" multiple></label>
-    </div>
-    <div id="status"></div>
-  </header>
-  <main>
-    <h1 id="title">Загрузка…</h1>
-    <article id="text"></article>
-  </main>
+  <section id="auth" class="auth hidden">
+    <h1 id="auth-title">Вход</h1>
+    <form id="auth-form">
+      <label>Имя пользователя<br><input id="username" autocomplete="username" required minlength="3" maxlength="32"></label>
+      <label>Пароль<br><input id="password" type="password" autocomplete="current-password" required minlength="8" maxlength="256"></label>
+      <button class="primary" type="submit" id="auth-submit">Войти</button>
+    </form>
+    <div id="auth-message" class="error"></div>
+    <div class="auth-switch"><button id="auth-switch" type="button">Создать аккаунт</button></div>
+  </section>
+
+  <section id="library" class="library hidden">
+    <div class="library-head"><div><h1>Библиотека</h1><p id="welcome"></p></div><button id="logout">Выйти</button></div>
+    <div id="books" class="book-grid"></div>
+    <p id="empty-library" class="hidden">Книг пока нет. Запустите синхронизацию в переводчике.</p>
+  </section>
+
+  <section id="reader-view" class="hidden">
+    <header>
+      <div class="toolbar">
+        <button id="back-books">Книги</button>
+        <button id="previous" title="Предыдущая глава">←</button>
+        <select id="chapters" aria-label="Глава"></select>
+        <button id="next" title="Следующая глава">→</button>
+        <div class="jump"><input id="jump-id" type="number" min="1" inputmode="numeric" placeholder="№ главы"><button id="jump">Перейти</button></div>
+        <button id="russian" class="active">RU</button>
+        <button id="english">EN</button>
+        <button id="show-glossary">Глоссарий</button>
+      </div>
+      <div id="status"></div>
+    </header>
+    <main class="reader"><h1 id="chapter-title">Загрузка…</h1><article id="text"></article></main>
+  </section>
+
   <dialog id="glossary-dialog">
     <div class="dialog-head"><h2>Глоссарий</h2><button id="close-glossary">Закрыть</button></div>
     <div id="glossary"></div>
   </dialog>
+
   <script>
+    const authView = document.querySelector('#auth');
+    const libraryView = document.querySelector('#library');
+    const readerView = document.querySelector('#reader-view');
     const chapterSelect = document.querySelector('#chapters');
-    const title = document.querySelector('#title');
+    const chapterTitle = document.querySelector('#chapter-title');
     const text = document.querySelector('#text');
     const status = document.querySelector('#status');
-    const progressKey = 'novel-translate-progress';
+    let registration = false;
+    let currentBook = null;
     let chapters = [];
     let language = 'ru';
     let currentParagraph = 0;
-    let saveTimer;
     let paragraphObserver;
+    let saveTimer;
 
     async function api(url, options = {}) {
       const response = await fetch(url, options);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      const data = response.status === 204 ? null : await response.json();
+      if (!response.ok) {
+        const error = new Error(data?.error || `HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
       return data;
+    }
+
+    function jsonOptions(method, value) {
+      return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) };
     }
 
     async function initialize() {
       try {
-        chapters = await api('/api/chapters');
-        chapterSelect.replaceChildren(...chapters.map(chapter => {
-          const option = document.createElement('option');
-          option.value = chapter.id;
-          option.textContent = `${chapter.id}. ${chapter.translated_title || chapter.title}${chapter.translated ? '' : ' · EN'}`;
-          return option;
-        }));
-        const local = JSON.parse(localStorage.getItem(progressKey) || '{}');
-        const remote = await api('/api/progress').catch(() => ({}));
-        const saved = Object.keys(local).length ? local : remote;
-        language = saved.language === 'en' ? 'en' : 'ru';
-        chapterSelect.value = chapters.some(c => c.id === saved.chapter_id) ? saved.chapter_id : chapters[0]?.id;
-        updateLanguageButtons();
-        await loadChapter(saved.paragraph || 0, saved.scroll || 0);
+        const user = await api('/api/me');
+        await showLibrary(user);
       } catch (error) {
-        showStatus(error.message, true);
+        if (error.status === 401) showAuth();
+        else showAuth(error.message);
       }
+    }
+
+    function showAuth(message = '') {
+      authView.classList.remove('hidden');
+      libraryView.classList.add('hidden');
+      readerView.classList.add('hidden');
+      document.querySelector('#auth-message').textContent = message;
+    }
+
+    document.querySelector('#auth-switch').addEventListener('click', () => {
+      registration = !registration;
+      document.querySelector('#auth-title').textContent = registration ? 'Регистрация' : 'Вход';
+      document.querySelector('#auth-submit').textContent = registration ? 'Зарегистрироваться' : 'Войти';
+      document.querySelector('#auth-switch').textContent = registration ? 'У меня уже есть аккаунт' : 'Создать аккаунт';
+      document.querySelector('#password').autocomplete = registration ? 'new-password' : 'current-password';
+      document.querySelector('#auth-message').textContent = '';
+    });
+
+    document.querySelector('#auth-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      try {
+        const user = await api(registration ? '/api/register' : '/api/login', jsonOptions('POST', {
+          username: document.querySelector('#username').value,
+          password: document.querySelector('#password').value
+        }));
+        document.querySelector('#password').value = '';
+        await showLibrary(user);
+      } catch (error) { document.querySelector('#auth-message').textContent = error.message; }
+    });
+
+    async function showLibrary(user) {
+      authView.classList.add('hidden');
+      readerView.classList.add('hidden');
+      libraryView.classList.remove('hidden');
+      document.querySelector('#welcome').textContent = `Пользователь: ${user.username}`;
+      const books = await api('/api/books');
+      const container = document.querySelector('#books');
+      container.replaceChildren(...books.map(book => {
+        const button = document.createElement('button');
+        button.className = 'book-card';
+        const name = document.createElement('strong');
+        const details = document.createElement('span');
+        name.textContent = book.title;
+        details.textContent = `${book.chapter_count} глав${book.chapter_id ? ` · продолжить с главы ${book.chapter_id}` : ''}`;
+        button.append(name, details);
+        button.addEventListener('click', () => openBook(book));
+        return button;
+      }));
+      document.querySelector('#empty-library').classList.toggle('hidden', books.length !== 0);
+    }
+
+    document.querySelector('#logout').addEventListener('click', async () => {
+      await api('/api/logout', { method: 'POST' });
+      showAuth();
+    });
+
+    async function openBook(book) {
+      currentBook = book;
+      chapters = await api(`/api/books/${encodeURIComponent(book.slug)}/chapters`);
+      const progress = await api(`/api/books/${encodeURIComponent(book.slug)}/progress`);
+      chapterSelect.replaceChildren(...chapters.map(chapter => {
+        const option = document.createElement('option');
+        option.value = chapter.id;
+        option.textContent = `${chapter.id}. ${chapter.translated_title || chapter.title}`;
+        return option;
+      }));
+      const initial = chapters.some(chapter => chapter.id === progress.chapter_id) ? progress.chapter_id : chapters[0]?.id;
+      if (!initial) return;
+      chapterSelect.value = initial;
+      language = progress.language === 'en' ? 'en' : 'ru';
+      libraryView.classList.add('hidden');
+      readerView.classList.remove('hidden');
+      updateLanguageButtons();
+      await loadChapter(progress.paragraph || 0, progress.scroll || 0);
     }
 
     async function loadChapter(paragraph = 0, scroll = 0) {
       const chapterId = Number(chapterSelect.value);
-      let selectedLanguage = language;
-      const metadata = chapters.find(chapter => chapter.id === chapterId);
-      if (selectedLanguage === 'ru' && !metadata?.translated) selectedLanguage = 'en';
       try {
-        const chapter = await api(`/api/chapters/${chapterId}?language=${selectedLanguage}`);
-        language = selectedLanguage;
-        updateLanguageButtons();
-        title.textContent = chapter.title;
+        const chapter = await api(`/api/books/${encodeURIComponent(currentBook.slug)}/chapters/${chapterId}?language=${language}`);
+        chapterTitle.textContent = chapter.title;
         text.replaceChildren(...chapter.text.split(/\n\s*\n/).filter(Boolean).map((value, index) => {
           const element = document.createElement('p');
           element.textContent = value;
@@ -116,11 +218,9 @@
           else window.scrollTo(0, scroll);
         });
         observeParagraphs();
-        showStatus(`${language.toUpperCase()} · абзац ${currentParagraph + 1} из ${text.children.length}`);
+        updateStatus();
         saveProgress();
-      } catch (error) {
-        showStatus(error.message, true);
-      }
+      } catch (error) { showStatus(error.message, true); }
     }
 
     function observeParagraphs() {
@@ -129,25 +229,26 @@
         const visible = entries.filter(entry => entry.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
         if (!visible) return;
         currentParagraph = Number(visible.target.dataset.index);
-        showStatus(`${language.toUpperCase()} · абзац ${currentParagraph + 1} из ${text.children.length}`);
-        scheduleSave();
+        updateStatus();
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveProgress, 500);
       }, { rootMargin: '-15% 0px -70% 0px' });
       [...text.children].forEach(paragraph => paragraphObserver.observe(paragraph));
     }
 
-    function progress() {
-      return { chapter_id: Number(chapterSelect.value), paragraph: currentParagraph, scroll: Math.round(scrollY), language };
+    function updateStatus() {
+      showStatus(`${currentBook.title} · ${language.toUpperCase()} · абзац ${currentParagraph + 1} из ${text.children.length}`);
     }
 
-    function scheduleSave() {
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(saveProgress, 500);
+    function showStatus(message, error = false) {
+      status.textContent = message;
+      status.classList.toggle('error', error);
     }
 
     function saveProgress() {
-      const value = progress();
-      localStorage.setItem(progressKey, JSON.stringify(value));
-      api('/api/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }).catch(() => {});
+      if (!currentBook || !chapterSelect.value) return;
+      const value = { chapter_id: Number(chapterSelect.value), paragraph: currentParagraph, scroll: Math.round(scrollY), language };
+      api(`/api/books/${encodeURIComponent(currentBook.slug)}/progress`, jsonOptions('POST', value)).catch(error => showStatus(error.message, true));
     }
 
     function updateLanguageButtons() {
@@ -155,16 +256,12 @@
       document.querySelector('#english').classList.toggle('active', language === 'en');
     }
 
-    function showStatus(message, error = false) {
-      status.textContent = message;
-      status.style.color = error ? '#c33' : '';
-    }
-
     async function moveChapter(offset) {
       const index = chapters.findIndex(chapter => chapter.id === Number(chapterSelect.value));
       const target = chapters[index + offset];
       if (!target) return;
       chapterSelect.value = target.id;
+      currentParagraph = 0;
       await loadChapter();
       scrollTo(0, 0);
     }
@@ -172,16 +269,26 @@
     chapterSelect.addEventListener('change', () => loadChapter());
     document.querySelector('#previous').addEventListener('click', () => moveChapter(-1));
     document.querySelector('#next').addEventListener('click', () => moveChapter(1));
-    document.querySelector('#russian').addEventListener('click', () => { language = 'ru'; loadChapter(currentParagraph); });
-    document.querySelector('#english').addEventListener('click', () => { language = 'en'; loadChapter(currentParagraph); });
-    window.addEventListener('beforeunload', saveProgress);
+    document.querySelector('#jump').addEventListener('click', () => {
+      const chapterId = Number(document.querySelector('#jump-id').value);
+      if (!chapters.some(chapter => chapter.id === chapterId)) return showStatus(`Главы ${chapterId} нет`, true);
+      chapterSelect.value = chapterId;
+      currentParagraph = 0;
+      loadChapter();
+    });
+    document.querySelector('#russian').addEventListener('click', () => { language = 'ru'; updateLanguageButtons(); loadChapter(currentParagraph); });
+    document.querySelector('#english').addEventListener('click', () => { language = 'en'; updateLanguageButtons(); loadChapter(currentParagraph); });
+    document.querySelector('#back-books').addEventListener('click', async () => {
+      saveProgress();
+      currentBook = null;
+      await showLibrary(await api('/api/me'));
+    });
 
     const glossaryDialog = document.querySelector('#glossary-dialog');
     document.querySelector('#show-glossary').addEventListener('click', async () => {
       try {
-        const glossary = await api('/api/glossary');
-        const container = document.querySelector('#glossary');
-        container.replaceChildren(...Object.entries(glossary).sort(([a], [b]) => a.localeCompare(b)).map(([source, translated]) => {
+        const glossary = await api(`/api/books/${encodeURIComponent(currentBook.slug)}/glossary`);
+        document.querySelector('#glossary').replaceChildren(...Object.entries(glossary).map(([source, translated]) => {
           const row = document.createElement('div');
           row.className = 'glossary-row';
           const left = document.createElement('span');
@@ -195,34 +302,7 @@
       } catch (error) { showStatus(error.message, true); }
     });
     document.querySelector('#close-glossary').addEventListener('click', () => glossaryDialog.close());
-
-    document.querySelector('#upload').addEventListener('change', async event => {
-      for (const file of event.target.files) {
-        try {
-          const payload = JSON.parse(await file.text());
-          let overwrite = false;
-          let response;
-          try {
-            response = await api('/api/translations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-          } catch (error) {
-            if (!error.message.includes('already exists') || !confirm(`${error.message}\nПерезаписать?`)) throw error;
-            overwrite = true;
-            response = await api('/api/translations?overwrite=true', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-          }
-          showStatus(`Сохранены главы: ${response.saved.join(', ')}${overwrite ? ' (перезаписаны)' : ''}`);
-        } catch (error) { showStatus(`${file.name}: ${error.message}`, true); }
-      }
-      event.target.value = '';
-      const selected = chapterSelect.value;
-      chapters = await api('/api/chapters');
-      chapterSelect.replaceChildren(...chapters.map(chapter => {
-        const option = document.createElement('option');
-        option.value = chapter.id;
-        option.textContent = `${chapter.id}. ${chapter.translated_title || chapter.title}${chapter.translated ? '' : ' · EN'}`;
-        return option;
-      }));
-      chapterSelect.value = selected;
-    });
+    window.addEventListener('beforeunload', saveProgress);
 
     initialize();
   </script>

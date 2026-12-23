@@ -32,11 +32,17 @@ def main() -> int:
     selection.add_argument("--all", action="store_true", help="send every completed translation")
     selection.add_argument("--chapter", type=int, help="send one internal chapter ID")
     parser.add_argument("--server", help="override READER_SERVER_URL")
+    parser.add_argument("--token", help="override READER_API_TOKEN")
+    parser.add_argument("--book-id", help="override READER_BOOK_ID")
+    parser.add_argument("--book-title", help="override READER_BOOK_TITLE")
     args = parser.parse_args()
 
     try:
         settings = load_settings(require_llm=False)
         server_url = normalize_server_url(args.server or settings.reader_server_url)
+        api_token = args.token or settings.reader_api_token
+        book_id = args.book_id or settings.reader_book_id
+        book_title = args.book_title or settings.reader_book_title
         files = translated_files(settings.translated_dir, args.chapter)
         chapter_failures = 0
         for index, path in enumerate(files, start=1):
@@ -45,6 +51,9 @@ def main() -> int:
             try:
                 send_translation(
                     server_url,
+                    api_token,
+                    book_id,
+                    book_title,
                     data,
                     timeout=settings.reader_server_timeout,
                 )
@@ -67,6 +76,9 @@ def main() -> int:
             glossary = read_json(settings.glossary_path) if settings.glossary_path.exists() else {}
             send_glossary(
                 server_url,
+                api_token,
+                book_id,
+                book_title,
                 glossary,
                 timeout=settings.reader_server_timeout,
             )

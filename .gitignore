@@ -10,7 +10,5 @@ __pycache__/
 translator/output/
 translator/translated/
 translator/logs/
-reader/output/
-reader/translated/
-reader/glossary.json
+reader/data/
 reader/web/progress.json

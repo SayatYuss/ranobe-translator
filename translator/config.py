@@ -51,6 +51,9 @@ class Settings:
     glossary_auto_update: bool
     reader_server_url: str
     reader_server_timeout: float
+    reader_api_token: str
+    reader_book_id: str
+    reader_book_title: str
     source_dir: Path = ROOT / "output"
     translated_dir: Path = ROOT / "translated"
     glossary_path: Path = ROOT / "glossary.json"
@@ -81,4 +84,7 @@ def load_settings(require_llm: bool = True, model: str | None = None) -> Setting
             "READER_SERVER_URL", "http://127.0.0.1:8080"
         ).strip(),
         reader_server_timeout=_float("READER_SERVER_TIMEOUT", 10, 1),
+        reader_api_token=os.getenv("READER_API_TOKEN", "").strip(),
+        reader_book_id=os.getenv("READER_BOOK_ID", "default").strip(),
+        reader_book_title=os.getenv("READER_BOOK_TITLE", "Imported book").strip(),
     )

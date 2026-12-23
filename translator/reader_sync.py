@@ -17,17 +17,31 @@ def normalize_server_url(value: str) -> str:
 
 def send_translation(
     server_url: str,
+    api_token: str,
+    book_id: str,
+    book_title: str,
     translation: dict,
     timeout: float = 30,
     max_retries: int = 2,
 ) -> None:
     url = f"{normalize_server_url(server_url)}/api/translations?overwrite=true"
-    body = json.dumps(translation, ensure_ascii=False).encode("utf-8")
+    if not api_token:
+        raise ValueError("READER_API_TOKEN is not configured")
+    body = json.dumps(
+        {
+            "book": {"id": book_id, "title": book_title},
+            "chapter": translation,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
     request = Request(
         url,
         data=body,
         method="POST",
-        headers={"Content-Type": "application/json; charset=utf-8"},
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Authorization": f"Bearer {api_token}",
+        },
     )
     for attempt in range(max_retries + 1):
         try:
@@ -50,14 +64,32 @@ def send_translation(
             time.sleep(2**attempt)
 
 
-def send_glossary(server_url: str, glossary: dict, timeout: float = 30) -> None:
+def send_glossary(
+    server_url: str,
+    api_token: str,
+    book_id: str,
+    book_title: str,
+    glossary: dict,
+    timeout: float = 30,
+) -> None:
     url = f"{normalize_server_url(server_url)}/api/glossary"
-    body = json.dumps(glossary, ensure_ascii=False).encode("utf-8")
+    if not api_token:
+        raise ValueError("READER_API_TOKEN is not configured")
+    body = json.dumps(
+        {
+            "book": {"id": book_id, "title": book_title},
+            "glossary": glossary,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
     request = Request(
         url,
         data=body,
         method="POST",
-        headers={"Content-Type": "application/json; charset=utf-8"},
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Authorization": f"Bearer {api_token}",
+        },
     )
     try:
         with urlopen(request, timeout=timeout) as response:
