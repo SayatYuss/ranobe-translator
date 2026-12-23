@@ -17,7 +17,8 @@
     .auth form { display: grid; gap: .8rem; }
     .auth input { width: 100%; }
     .auth-switch { margin-top: 1rem; font: .9rem system-ui, sans-serif; }
-    header { position: sticky; top: 0; z-index: 2; padding: .65rem; background: #ece5d8ee; backdrop-filter: blur(8px); border-bottom: 1px solid #c9bead; }
+    header { position: sticky; top: 0; z-index: 2; padding: .65rem; background: #ece5d8ee; backdrop-filter: blur(8px); border-bottom: 1px solid #c9bead; transition: transform .22s ease, opacity .22s ease; }
+    header.reader-header-hidden { transform: translateY(-105%); opacity: 0; pointer-events: none; }
     .toolbar { max-width: 58rem; margin: auto; display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; }
     .toolbar select { flex: 1 1 15rem; min-width: 0; }
     .jump { display: flex; gap: .3rem; }
@@ -64,7 +65,7 @@
   </section>
 
   <section id="reader-view" class="hidden">
-    <header>
+    <header id="reader-header">
       <div class="toolbar">
         <button id="back-books">Книги</button>
         <button id="previous" title="Предыдущая глава">←</button>
@@ -93,6 +94,7 @@
     const chapterTitle = document.querySelector('#chapter-title');
     const text = document.querySelector('#text');
     const status = document.querySelector('#status');
+    const readerHeader = document.querySelector('#reader-header');
     let registration = false;
     let currentBook = null;
     let chapters = [];
@@ -196,6 +198,7 @@
       language = progress.language === 'en' ? 'en' : 'ru';
       libraryView.classList.add('hidden');
       readerView.classList.remove('hidden');
+      readerHeader.classList.remove('reader-header-hidden');
       updateLanguageButtons();
       await loadChapter(progress.paragraph || 0, progress.scroll || 0);
     }
@@ -282,6 +285,11 @@
       saveProgress();
       currentBook = null;
       await showLibrary(await api('/api/me'));
+    });
+    document.querySelector('main.reader').addEventListener('click', event => {
+      if (window.getSelection()?.toString()) return;
+      if (event.target.closest('button, input, select, a, label, dialog')) return;
+      readerHeader.classList.toggle('reader-header-hidden');
     });
 
     const glossaryDialog = document.querySelector('#glossary-dialog');
