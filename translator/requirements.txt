@@ -1,0 +1,5 @@
+beautifulsoup4>=4.12,<5
+EbookLib>=0.18,<1
+openai>=1.50,<4
+python-dotenv>=1,<2
+rich>=13,<15

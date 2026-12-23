@@ -1,0 +1,16 @@
+.env
+**/.env
+.venv/
+**/.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.epub
+translator/output/
+translator/translated/
+translator/logs/
+reader/output/
+reader/translated/
+reader/glossary.json
+reader/web/progress.json
