@@ -38,7 +38,16 @@
     dialog::backdrop { background: #0008; }
     .glossary-row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid #aaa6; }
     .dialog-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; background: Canvas; }
+    .touch-settings-button { display: none; }
+    .touch-setting { display: grid; grid-template-columns: 1fr auto; gap: .35rem 1rem; margin: 1rem 0; font: .95rem system-ui, sans-serif; }
+    .touch-setting input { grid-column: 1 / -1; width: 100%; padding-inline: 0; }
+    .touch-preview { display: grid; grid-template-columns: var(--left-zone) 1fr var(--right-zone); height: 5rem; margin-top: 1.25rem; border: 1px solid #9e927f; border-radius: .45rem; overflow: hidden; font: .8rem system-ui, sans-serif; }
+    .touch-preview span { display: grid; place-items: center; text-align: center; }
+    .touch-preview .edge { background: #594936; color: white; }
     .error { color: #b42318; }
+    @media (pointer: coarse) {
+      .touch-settings-button { display: inline-block; }
+    }
     @media (prefers-color-scheme: dark) {
       body { background: #171512; color: #e8e1d6; }
       header { background: #24201be8; border-color: #51493e; }
@@ -75,6 +84,7 @@
         <button id="russian" class="active">RU</button>
         <button id="english">EN</button>
         <button id="show-glossary">Глоссарий</button>
+        <button id="show-touch-settings" class="touch-settings-button">Касания</button>
       </div>
       <div id="status"></div>
     </header>
@@ -84,6 +94,22 @@
   <dialog id="glossary-dialog">
     <div class="dialog-head"><h2>Глоссарий</h2><button id="close-glossary">Закрыть</button></div>
     <div id="glossary"></div>
+  </dialog>
+
+  <dialog id="touch-settings-dialog">
+    <div class="dialog-head"><h2>Области касания</h2><button id="close-touch-settings">Закрыть</button></div>
+    <p>Касание по краям текста переключает главы. Центральная область показывает или скрывает панель.</p>
+    <label class="touch-setting">
+      <span>Левая область</span><output id="left-zone-value" for="left-zone"></output>
+      <input id="left-zone" type="range" min="5" max="35" step="1">
+    </label>
+    <label class="touch-setting">
+      <span>Правая область</span><output id="right-zone-value" for="right-zone"></output>
+      <input id="right-zone" type="range" min="5" max="35" step="1">
+    </label>
+    <div id="touch-preview" class="touch-preview" aria-hidden="true">
+      <span class="edge">← Предыдущая</span><span>Панель</span><span class="edge">Следующая →</span>
+    </div>
   </dialog>
 
   <script>
@@ -102,6 +128,26 @@
     let currentParagraph = 0;
     let paragraphObserver;
     let saveTimer;
+    const mobileTouch = window.matchMedia('(pointer: coarse)');
+    const touchZoneStorageKey = 'reader-touch-zones';
+    const defaultTouchZones = { left: 20, right: 20 };
+    let touchZones = loadTouchZones();
+
+    function loadTouchZones() {
+      let saved;
+      try {
+        saved = JSON.parse(localStorage.getItem(touchZoneStorageKey) || 'null');
+      } catch (error) {
+        console.warn('Не удалось прочитать настройки областей касания', error);
+        return { ...defaultTouchZones };
+      }
+      if (!saved || !isValidTouchZone(saved.left) || !isValidTouchZone(saved.right)) return { ...defaultTouchZones };
+      return { left: Number(saved.left), right: Number(saved.right) };
+    }
+
+    function isValidTouchZone(value) {
+      return Number.isFinite(Number(value)) && Number(value) >= 5 && Number(value) <= 35;
+    }
 
     async function api(url, options = {}) {
       const response = await fetch(url, options);
@@ -286,11 +332,45 @@
       currentBook = null;
       await showLibrary(await api('/api/me'));
     });
-    document.querySelector('main.reader').addEventListener('click', event => {
+    readerView.addEventListener('click', event => {
       if (window.getSelection()?.toString()) return;
       if (event.target.closest('button, input, select, a, label, dialog')) return;
+      if (mobileTouch.matches && !event.target.closest('header')) {
+        const position = event.clientX / window.innerWidth * 100;
+        if (position <= touchZones.left) return void moveChapter(-1);
+        if (position >= 100 - touchZones.right) return void moveChapter(1);
+      }
+      if (!event.target.closest('main.reader')) return;
       readerHeader.classList.toggle('reader-header-hidden');
     });
+
+    const touchSettingsDialog = document.querySelector('#touch-settings-dialog');
+    const leftZoneInput = document.querySelector('#left-zone');
+    const rightZoneInput = document.querySelector('#right-zone');
+    const touchPreview = document.querySelector('#touch-preview');
+
+    function updateTouchSettings() {
+      leftZoneInput.value = touchZones.left;
+      rightZoneInput.value = touchZones.right;
+      document.querySelector('#left-zone-value').textContent = `${touchZones.left}%`;
+      document.querySelector('#right-zone-value').textContent = `${touchZones.right}%`;
+      touchPreview.style.setProperty('--left-zone', `${touchZones.left}%`);
+      touchPreview.style.setProperty('--right-zone', `${touchZones.right}%`);
+    }
+
+    function saveTouchSettings() {
+      touchZones = { left: Number(leftZoneInput.value), right: Number(rightZoneInput.value) };
+      localStorage.setItem(touchZoneStorageKey, JSON.stringify(touchZones));
+      updateTouchSettings();
+    }
+
+    document.querySelector('#show-touch-settings').addEventListener('click', () => {
+      updateTouchSettings();
+      touchSettingsDialog.showModal();
+    });
+    document.querySelector('#close-touch-settings').addEventListener('click', () => touchSettingsDialog.close());
+    leftZoneInput.addEventListener('input', saveTouchSettings);
+    rightZoneInput.addEventListener('input', saveTouchSettings);
 
     const glossaryDialog = document.querySelector('#glossary-dialog');
     document.querySelector('#show-glossary').addEventListener('click', async () => {
