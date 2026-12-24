@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -41,25 +42,34 @@ class Glossary:
     def matching(self, text: str) -> dict[str, str]:
         if not self.enabled:
             return {}
-        lowered = text.casefold()
-        return {
-            source: target
-            for source, target in sorted(
-                self.terms.items(), key=lambda item: len(item[0]), reverse=True
-            )
-            if source.casefold() in lowered
-        }
+        ordered = sorted(self.terms, key=len, reverse=True)
+        occupied = set()
+        matches = {}
+        for source in ordered:
+            pattern = rf"(?<!\w){re.escape(source)}(?!\w)"
+            for match in re.finditer(pattern, text, re.IGNORECASE):
+                positions = range(*match.span())
+                if occupied.isdisjoint(positions):
+                    occupied.update(positions)
+                    matches[source] = self.terms[source]
+        return matches
 
     def add_new(self, terms: dict[str, Any]) -> int:
         if not self.enabled:
             return 0
-        added = 0
+        existing = {source.casefold() for source in self.terms}
+        updated = self.terms.copy()
         for source, target in terms.items():
             source_text = str(source).strip()
             target_text = str(target).strip()
-            if source_text and target_text and source_text not in self.terms:
-                self.terms[source_text] = target_text
-                added += 1
+            key = source_text.casefold()
+            if key in existing or key in {"local network", "third wave"} or re.fullmatch(r"level\s+\d+", key):
+                continue
+            if source_text and target_text:
+                updated[source_text] = target_text
+                existing.add(key)
+        added = len(updated) - len(self.terms)
         if added:
-            atomic_write_json(self.path, self.terms)
+            atomic_write_json(self.path, updated)
+            self.terms = updated
         return added
