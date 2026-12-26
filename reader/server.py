@@ -4,7 +4,7 @@ import argparse
 import json
 import re
 import secrets
-import sqlite3
+import psycopg
 import sys
 from http import HTTPStatus
 from http.cookies import SimpleCookie
@@ -13,20 +13,19 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from database import (
+    PASSWORD_ITERATIONS,
     SESSION_DAYS,
     connect,
     create_api_token,
     create_session,
     hash_password,
     hash_token,
-    initialize,
     now,
 )
 
 
 ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
-DEFAULT_DATABASE = ROOT / "data" / "reader.db"
 MAX_REQUEST_SIZE = 20 * 1024 * 1024
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{3,32}")
 BOOK_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -38,16 +37,8 @@ class RequestError(Exception):
         self.status = status
 
 
-class ReaderServer(ThreadingHTTPServer):
-    database_path: Path
-
-
 class ReaderHandler(BaseHTTPRequestHandler):
     server_version = "NovelTranslateReader/2.0"
-
-    @property
-    def database_path(self) -> Path:
-        return self.server.database_path  # type: ignore[attr-defined]
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path
@@ -88,9 +79,12 @@ class ReaderHandler(BaseHTTPRequestHandler):
                 )
                 return
             raise RequestError(HTTPStatus.NOT_FOUND, "Not found")
+        except psycopg.Error as error:
+            self.log_error("Database error: %s", type(error).__name__)
+            self.send_json({"error": "Database error"}, HTTPStatus.INTERNAL_SERVER_ERROR)
         except RequestError as error:
             self.send_json({"error": str(error)}, error.status)
-        except (OSError, sqlite3.Error, ValueError) as error:
+        except (OSError, ValueError) as error:
             self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
 
     def do_POST(self) -> None:
@@ -123,36 +117,44 @@ class ReaderHandler(BaseHTTPRequestHandler):
                 self.send_json(progress)
                 return
             raise RequestError(HTTPStatus.NOT_FOUND, "Not found")
+        except psycopg.errors.UniqueViolation as error:
+            if error.diag.constraint_name == "users_username_ci":
+                self.send_json({"error": "Username already exists"}, HTTPStatus.CONFLICT)
+            else:
+                self.log_error("Database error: %s", error.diag.constraint_name)
+                self.send_json({"error": "Database error"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+        except psycopg.Error as error:
+            self.log_error("Database error: %s", type(error).__name__)
+            self.send_json({"error": "Database error"}, HTTPStatus.INTERNAL_SERVER_ERROR)
         except RequestError as error:
             self.send_json({"error": str(error)}, error.status)
-        except sqlite3.IntegrityError:
-            self.send_json(
-                {"error": "Username already exists"}, HTTPStatus.CONFLICT
-            )
-        except (OSError, sqlite3.Error, TypeError, ValueError, json.JSONDecodeError) as error:
+        except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
             self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
 
     def register(self, payload: object) -> None:
         username, password = self.credentials(payload)
         salt = secrets.token_bytes(16)
-        with connect(self.database_path) as database:
+        with connect() as database:
             cursor = database.execute(
-                "INSERT INTO users (username, password_hash, salt, created_at) VALUES (?, ?, ?, ?)",
-                (username, hash_password(password, salt), salt, now()),
+                "INSERT INTO users (username, password_hash, created_at) VALUES (%s, %s, %s) RETURNING id",
+                (username, f"pbkdf2_sha256${PASSWORD_ITERATIONS}${salt.hex()}${hash_password(password, salt).hex()}", now()),
             )
-            token = create_session(database, int(cursor.lastrowid))
+            token = create_session(database, int(cursor.fetchone()["id"]))
         self.send_session(token, {"username": username}, HTTPStatus.CREATED)
 
     def login(self, payload: object) -> None:
         username, password = self.credentials(payload)
-        with connect(self.database_path) as database:
+        with connect() as database:
             user = database.execute(
-                "SELECT id, username, password_hash, salt FROM users WHERE username = ?",
+                "SELECT id, username, password_hash FROM users WHERE lower(username COLLATE \"C\") = lower(%s COLLATE \"C\")",
                 (username,),
             ).fetchone()
-            if user is None or not secrets.compare_digest(
-                user["password_hash"], hash_password(password, user["salt"])
-            ):
+            if user is None:
+                raise RequestError(HTTPStatus.UNAUTHORIZED, "Invalid username or password")
+            algorithm, iterations, salt, digest = user["password_hash"].split("$")
+            if algorithm != "pbkdf2_sha256" or iterations != str(PASSWORD_ITERATIONS):
+                raise ValueError("Unsupported password format")
+            if not secrets.compare_digest(bytes.fromhex(digest), hash_password(password, bytes.fromhex(salt))):
                 raise RequestError(
                     HTTPStatus.UNAUTHORIZED, "Invalid username or password"
                 )
@@ -162,9 +164,9 @@ class ReaderHandler(BaseHTTPRequestHandler):
     def logout(self) -> None:
         token = self.session_token()
         if token:
-            with connect(self.database_path) as database:
+            with connect() as database:
                 database.execute(
-                    "DELETE FROM sessions WHERE token_hash = ?", (hash_token(token),)
+                    "DELETE FROM refresh_tokens WHERE token_hash = %s", (hash_token(token),)
                 )
         self.send_response(HTTPStatus.NO_CONTENT)
         self.send_header(
@@ -172,17 +174,17 @@ class ReaderHandler(BaseHTTPRequestHandler):
         )
         self.end_headers()
 
-    def require_user(self) -> sqlite3.Row:
+    def require_user(self) -> dict:
         token = self.session_token()
         if not token:
             raise RequestError(HTTPStatus.UNAUTHORIZED, "Authentication required")
-        with connect(self.database_path) as database:
-            database.execute("DELETE FROM sessions WHERE expires_at <= ?", (now(),))
+        with connect() as database:
+            database.execute("DELETE FROM refresh_tokens WHERE expires_at <= %s", (now(),))
             user = database.execute(
                 """
                 SELECT users.id, users.username
-                FROM sessions JOIN users ON users.id = sessions.user_id
-                WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+                FROM refresh_tokens JOIN users ON users.id = refresh_tokens.user_id
+                WHERE refresh_tokens.token_hash = %s AND refresh_tokens.revoked_at IS NULL AND refresh_tokens.expires_at > %s
                 """,
                 (hash_token(token), now()),
             ).fetchone()
@@ -196,9 +198,9 @@ class ReaderHandler(BaseHTTPRequestHandler):
         if not authorization.startswith(prefix):
             raise RequestError(HTTPStatus.UNAUTHORIZED, "API token required")
         token = authorization[len(prefix) :].strip()
-        with connect(self.database_path) as database:
+        with connect() as database:
             found = database.execute(
-                "SELECT 1 FROM api_tokens WHERE token_hash = ?", (hash_token(token),)
+                "SELECT 1 FROM api_tokens WHERE token_hash = %s", (hash_token(token),)
             ).fetchone()
         if found is None:
             raise RequestError(HTTPStatus.UNAUTHORIZED, "Invalid API token")
@@ -221,35 +223,25 @@ class ReaderHandler(BaseHTTPRequestHandler):
                 translated_title = first.strip()
                 translation = rest.strip()
         timestamp = now()
-        with connect(self.database_path) as database:
+        with connect() as database:
             book_id = self.upsert_book(database, book, timestamp)
-            database.execute(
-                """
-                INSERT INTO chapters (
-                    book_id, chapter_id, source_path, title, translated_title,
-                    source_text, translation, json_data, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(book_id, chapter_id) DO UPDATE SET
-                    source_path = excluded.source_path,
-                    title = excluded.title,
-                    translated_title = excluded.translated_title,
-                    source_text = excluded.source_text,
-                    translation = excluded.translation,
-                    json_data = excluded.json_data,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    book_id,
-                    chapter_id,
-                    str(chapter["source"]),
-                    str(chapter["title"]),
-                    translated_title or None,
-                    str(chapter["text"]),
-                    translation,
-                    json.dumps(chapter, ensure_ascii=False),
-                    timestamp,
-                ),
-            )
+            database.execute("""
+                INSERT INTO chapters (book_id, chapter_id, source_path, title, source_text)
+                VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
+            """, (book_id, chapter_id, chapter["source"], chapter["title"], chapter["text"]))
+            original = database.execute("""
+                SELECT source_path, title, source_text FROM chapters
+                WHERE book_id=%s AND chapter_id=%s FOR UPDATE
+            """, (book_id, chapter_id)).fetchone()
+            if tuple(original.values()) != (chapter["source"], chapter["title"], chapter["text"]):
+                raise RequestError(HTTPStatus.CONFLICT, "Chapter source mismatch")
+            database.execute("""
+                UPDATE translations SET published=false WHERE book_id=%s AND chapter_id=%s AND published
+            """, (book_id, chapter_id))
+            database.execute("""
+                INSERT INTO translations (book_id, chapter_id, translated_title, translation, published, translated_at)
+                VALUES (%s,%s,%s,%s,true,now())
+            """, (book_id, chapter_id, translated_title or None, translation))
         self.send_json({"saved": [chapter_id], "book": book["id"]}, HTTPStatus.CREATED)
 
     def save_glossary(self, payload: object) -> None:
@@ -262,39 +254,44 @@ class ReaderHandler(BaseHTTPRequestHandler):
             if str(source).strip() and str(target).strip()
         }
         timestamp = now()
-        with connect(self.database_path) as database:
+        with connect() as database:
             book_id = self.upsert_book(database, book, timestamp)
-            database.execute("DELETE FROM glossary WHERE book_id = ?", (book_id,))
-            database.executemany(
-                "INSERT INTO glossary (book_id, source, target) VALUES (?, ?, ?)",
+            database.execute(
+                "DELETE FROM glossary WHERE book_id = %s AND NOT (source = ANY(%s))",
+                (book_id, list(terms)),
+            )
+            database.cursor().executemany(
+                """INSERT INTO glossary (book_id, source, target) VALUES (%s, %s, %s)
+                   ON CONFLICT (book_id, source) DO UPDATE SET target = excluded.target""",
                 ((book_id, source, target) for source, target in terms.items()),
             )
         self.send_json({"saved": len(terms), "book": book["id"]})
 
     def list_books(self, user_id: int) -> list[dict]:
-        with connect(self.database_path) as database:
+        with connect() as database:
             rows = database.execute(
                 """
                 SELECT books.slug, books.title, COUNT(chapters.chapter_id) AS chapter_count,
                        progress.chapter_id, progress.paragraph
                 FROM books
-                LEFT JOIN chapters ON chapters.book_id = books.id
-                LEFT JOIN progress ON progress.book_id = books.id AND progress.user_id = ?
-                GROUP BY books.id
-                ORDER BY books.title COLLATE NOCASE
+                LEFT JOIN translations AS chapters ON chapters.book_id = books.id AND chapters.published
+                LEFT JOIN progress ON progress.book_id = books.id AND progress.user_id = %s
+                GROUP BY books.id, progress.chapter_id, progress.paragraph
+                ORDER BY books.title
                 """,
                 (user_id,),
             ).fetchall()
         return [dict(row) for row in rows]
 
     def list_chapters(self, slug: str) -> list[dict]:
-        with connect(self.database_path) as database:
+        with connect() as database:
             rows = database.execute(
                 """
                 SELECT chapters.chapter_id AS id, chapters.title,
-                       chapters.translated_title
+                       translations.translated_title
                 FROM chapters JOIN books ON books.id = chapters.book_id
-                WHERE books.slug = ? ORDER BY chapters.chapter_id
+                JOIN translations ON translations.book_id=chapters.book_id AND translations.chapter_id=chapters.chapter_id
+                WHERE translations.published AND books.slug = %s ORDER BY chapters.chapter_id
                 """,
                 (slug,),
             ).fetchall()
@@ -305,12 +302,13 @@ class ReaderHandler(BaseHTTPRequestHandler):
     def chapter_content(self, slug: str, chapter_id: int, language: str) -> dict:
         if language not in {"en", "ru"}:
             raise ValueError("Language must be en or ru")
-        with connect(self.database_path) as database:
+        with connect() as database:
             row = database.execute(
                 """
-                SELECT chapters.*, books.title AS book_title
+                SELECT chapters.*, translations.translation, translations.translated_title, books.title AS book_title
                 FROM chapters JOIN books ON books.id = chapters.book_id
-                WHERE books.slug = ? AND chapters.chapter_id = ?
+                JOIN translations ON translations.book_id=chapters.book_id AND translations.chapter_id=chapters.chapter_id
+                WHERE translations.published AND books.slug = %s AND chapters.chapter_id = %s
                 """,
                 (slug, chapter_id),
             ).fetchone()
@@ -329,25 +327,28 @@ class ReaderHandler(BaseHTTPRequestHandler):
         }
 
     def get_glossary(self, slug: str) -> dict[str, str]:
-        with connect(self.database_path) as database:
+        with connect() as database:
             rows = database.execute(
                 """
-                SELECT glossary.source, glossary.target
+                SELECT glossary.source, glossary.target, glossary.gender
                 FROM glossary JOIN books ON books.id = glossary.book_id
-                WHERE books.slug = ? ORDER BY glossary.source COLLATE NOCASE
+                WHERE books.slug = %s ORDER BY glossary.source
                 """,
                 (slug,),
             ).fetchall()
-        return {row["source"]: row["target"] for row in rows}
+        return {
+            row["source"]: f'{row["target"]} (пол: {row["gender"]})' if row["gender"] else row["target"]
+            for row in rows
+        }
 
     def get_progress(self, user_id: int, slug: str) -> dict:
-        with connect(self.database_path) as database:
+        with connect() as database:
             row = database.execute(
                 """
                 SELECT progress.chapter_id, progress.paragraph,
                        progress.scroll, progress.language
                 FROM progress JOIN books ON books.id = progress.book_id
-                WHERE progress.user_id = ? AND books.slug = ?
+                WHERE progress.user_id = %s AND books.slug = %s
                 """,
                 (user_id, slug),
             ).fetchone()
@@ -362,12 +363,12 @@ class ReaderHandler(BaseHTTPRequestHandler):
         language = str(payload.get("language", "ru"))
         if language not in {"en", "ru"}:
             raise ValueError("Progress language must be en or ru")
-        with connect(self.database_path) as database:
-            book = database.execute("SELECT id FROM books WHERE slug = ?", (slug,)).fetchone()
+        with connect() as database:
+            book = database.execute("SELECT id FROM books WHERE slug = %s", (slug,)).fetchone()
             if book is None:
                 raise RequestError(HTTPStatus.NOT_FOUND, "Book not found")
             chapter = database.execute(
-                "SELECT 1 FROM chapters WHERE book_id = ? AND chapter_id = ?",
+                "SELECT 1 FROM translations WHERE published AND book_id = %s AND chapter_id = %s",
                 (book["id"], chapter_id),
             ).fetchone()
             if chapter is None:
@@ -376,7 +377,7 @@ class ReaderHandler(BaseHTTPRequestHandler):
                 """
                 INSERT INTO progress (
                     user_id, book_id, chapter_id, paragraph, scroll, language, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT(user_id, book_id) DO UPDATE SET
                     chapter_id = excluded.chapter_id,
                     paragraph = excluded.paragraph,
@@ -393,15 +394,15 @@ class ReaderHandler(BaseHTTPRequestHandler):
             "language": language,
         }
 
-    def upsert_book(self, database: sqlite3.Connection, book: dict, timestamp: str) -> int:
+    def upsert_book(self, database: psycopg.Connection, book: dict, timestamp: str) -> int:
         database.execute(
             """
-            INSERT INTO books (slug, title, created_at, updated_at) VALUES (?, ?, ?, ?)
+            INSERT INTO books (slug, title, created_at, updated_at) VALUES (%s, %s, %s, %s)
             ON CONFLICT(slug) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at
             """,
             (book["id"], book["title"], timestamp, timestamp),
         )
-        row = database.execute("SELECT id FROM books WHERE slug = ?", (book["id"],)).fetchone()
+        row = database.execute("SELECT id FROM books WHERE slug = %s", (book["id"],)).fetchone()
         return int(row["id"])
 
     def sync_payload(self, payload: object, key: str) -> tuple[dict, object]:
@@ -419,8 +420,8 @@ class ReaderHandler(BaseHTTPRequestHandler):
         return {"id": slug, "title": title}, payload[key]
 
     def require_book(self, slug: str) -> None:
-        with connect(self.database_path) as database:
-            found = database.execute("SELECT 1 FROM books WHERE slug = ?", (slug,)).fetchone()
+        with connect() as database:
+            found = database.execute("SELECT 1 FROM books WHERE slug = %s", (slug,)).fetchone()
         if found is None:
             raise RequestError(HTTPStatus.NOT_FOUND, "Book not found")
 
@@ -490,7 +491,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Novel Translate web reader")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--database", type=Path, default=DEFAULT_DATABASE)
     parser.add_argument(
         "--create-api-token",
         metavar="NAME",
@@ -499,15 +499,15 @@ def main() -> int:
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
-    initialize(args.database)
     if args.create_api_token:
-        token = create_api_token(args.database, args.create_api_token)
+        token = create_api_token(args.create_api_token)
         print("API token (shown once):")
         print(token)
         return 0
 
-    server = ReaderServer((args.host, args.port), ReaderHandler)
-    server.database_path = args.database
+    with connect() as database:
+        database.execute("SELECT 1 FROM books LIMIT 1")
+    server = ThreadingHTTPServer((args.host, args.port), ReaderHandler)
     print(f"Reader: http://{args.host}:{args.port}")
     print("Press Ctrl+C to stop")
     try:

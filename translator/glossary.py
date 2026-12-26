@@ -1,43 +1,23 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Any
 
-from storage import atomic_write_json, read_json
-
-
-DEFAULT_GLOSSARY = {
-    "Zac": "Зак",
-    "Zachary Atwood": "Закари Этвуд",
-    "Ogras": "Ограс",
-    "Dao": "Дао",
-    "Dao Seed": "Семя Дао",
-    "Herald": "Вестник",
-    "System": "Система",
-    "Multiverse": "Мультивселенная",
-    "Cultivation": "Культивация",
-    "Hegemon": "Гегемон",
-    "Progenitor": "Прародитель",
-}
+from storage import connect
 
 
 class Glossary:
-    def __init__(self, path: Path, enabled: bool = True):
-        self.path = path
-        self.enabled = enabled
-        self.terms: dict[str, str] = {}
-        if enabled:
-            if path.exists():
-                raw = read_json(path)
-                self.terms = {
-                    str(source): str(target)
-                    for source, target in raw.items()
-                    if str(source).strip() and str(target).strip()
-                }
-            else:
-                self.terms = dict(DEFAULT_GLOSSARY)
-                atomic_write_json(path, self.terms)
+    def __init__(self, settings, book_id):
+        self.settings = settings
+        self.book_id = book_id
+        self.enabled = settings.glossary_enabled
+        self.terms = {}
+        self.genders = {}
+        if self.enabled:
+            with connect(settings) as db:
+                rows = db.execute("SELECT source, target, gender FROM glossary WHERE book_id=%s", (book_id,)).fetchall()
+                self.terms = {r["source"]: r["target"] for r in rows}
+                self.genders = {r["source"]: r["gender"] for r in rows if r["gender"]}
 
     def matching(self, text: str) -> dict[str, str]:
         if not self.enabled:
@@ -52,6 +32,8 @@ class Glossary:
                 if occupied.isdisjoint(positions):
                     occupied.update(positions)
                     matches[source] = self.terms[source]
+                    if source in self.genders:
+                        matches[source] += f" (пол: {self.genders[source]})"
         return matches
 
     def add_new(self, terms: dict[str, Any]) -> int:
@@ -70,6 +52,15 @@ class Glossary:
                 existing.add(key)
         added = len(updated) - len(self.terms)
         if added:
-            atomic_write_json(self.path, updated)
+            with connect(self.settings) as db:
+                for source in updated.keys() - self.terms.keys():
+                    row = db.execute("""
+                        INSERT INTO glossary (book_id, source, target) VALUES (%s,%s,%s)
+                        ON CONFLICT (book_id, source) DO UPDATE SET target=glossary.target
+                        RETURNING target, gender
+                    """, (self.book_id, source, updated[source])).fetchone()
+                    updated[source] = row["target"]
+                    if row["gender"]:
+                        self.genders[source] = row["gender"]
             self.terms = updated
         return added

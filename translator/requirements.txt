@@ -3,3 +3,4 @@ EbookLib>=0.18,<1
 openai>=1.50,<4
 python-dotenv>=1,<2
 rich>=13,<15
+psycopg[binary]>=3.2,<4

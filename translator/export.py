@@ -10,12 +10,13 @@ from zipfile import ZIP_STORED, ZipFile
 
 from bs4 import BeautifulSoup
 
-from storage import load_chapters, read_json
+from storage import load_chapters
+from config import load_settings
+from main import file_sha256, extract_chapters
+from ebooklib import epub
 
 
 ROOT = Path(__file__).resolve().parent
-SOURCE_DIR = ROOT / "output"
-TRANSLATED_DIR = ROOT / "translated"
 
 
 def legacy_title_and_body(data: dict) -> tuple[str, str]:
@@ -27,15 +28,6 @@ def legacy_title_and_body(data: dict) -> tuple[str, str]:
     if separator and len(first.split()) <= 20:
         return first.strip(), rest.strip()
     return str(data["title"]), translation
-
-
-def translated_records() -> dict[str, dict]:
-    records: dict[str, dict] = {}
-    for path in TRANSLATED_DIR.glob("[0-9][0-9][0-9][0-9].json"):
-        data = read_json(path)
-        if data.get("status") == "translated" and str(data.get("translation", "")).strip():
-            records[str(data["source"])] = data
-    return records
 
 
 def replace_chapter(content: bytes, data: dict) -> bytes:
@@ -119,9 +111,8 @@ def resolve_source_epub(explicit: Path | None, chapters: list[dict]) -> Path:
         if not explicit.is_file():
             raise ValueError(f"Source EPUB not found: {explicit}")
         return explicit
-    manifest = SOURCE_DIR / "book.json"
-    if manifest.exists():
-        source = Path(str(read_json(manifest).get("source_epub", "")))
+    if chapters[0]["source_epub"]:
+        source = Path(chapters[0]["source_epub"])
         if source.is_file():
             return source
     candidates = [path for path in ROOT.glob("*.epub") if epub_matches_chapter(path, chapters[0])]
@@ -131,10 +122,18 @@ def resolve_source_epub(explicit: Path | None, chapters: list[dict]) -> Path:
 
 
 def build_epub(source: Path, destination: Path, allow_partial: bool) -> tuple[int, int]:
-    chapters = load_chapters(SOURCE_DIR)
-    if not chapters:
-        raise ValueError("No extracted chapters found in output")
-    translations = translated_records()
+    chapters = load_chapters(load_settings(require_llm=False))
+    if chapters[0]["fingerprint"]:
+        if file_sha256(source) != chapters[0]["fingerprint"]:
+            raise ValueError("Source EPUB fingerprint mismatch")
+    else:
+        extracted = extract_chapters(epub.read_epub(str(source)))
+        if len(extracted) != len(chapters) or any(
+            any(c[k] != original[k] for k in ("source", "title", "text"))
+            for c, original in zip(chapters, extracted)
+        ):
+            raise ValueError("Source EPUB does not match database chapters")
+    translations = {c["source"]: c for c in chapters if c["translation"]}
     missing = [chapter for chapter in chapters if str(chapter["source"]) not in translations]
     if missing and not allow_partial:
         raise ValueError(
@@ -194,12 +193,12 @@ def build_epub(source: Path, destination: Path, allow_partial: bool) -> tuple[in
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build a translated EPUB")
-    parser.add_argument("--book", type=Path, help="source EPUB (usually inferred from output/book.json)")
+    parser.add_argument("--book", type=Path, help="source EPUB (usually inferred from database)")
     parser.add_argument("--output", type=Path, default=Path("book.ru.epub"))
     parser.add_argument("--allow-partial", action="store_true")
     args = parser.parse_args()
     try:
-        chapters = load_chapters(SOURCE_DIR)
+        chapters = load_chapters(load_settings(require_llm=False))
         if not chapters:
             raise ValueError("No extracted chapters found in output")
         source = resolve_source_epub(args.book, chapters)

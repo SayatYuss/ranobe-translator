@@ -7,10 +7,8 @@ from urllib.parse import unquote
 from ebooklib import epub
 from bs4 import BeautifulSoup
 
-from storage import atomic_write_json, chapter_files, read_json
-
-ROOT = Path(__file__).resolve().parent
-OUTPUT_DIR = ROOT / "output"
+from config import load_settings
+from storage import connect
 
 
 def flatten_toc(items):
@@ -88,43 +86,6 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify_existing_output(chapters, fingerprint: str) -> None:
-    manifest_path = OUTPUT_DIR / "book.json"
-    if manifest_path.exists():
-        manifest = read_json(manifest_path)
-        if manifest.get("fingerprint") != fingerprint:
-            raise ValueError(
-                "output contains chapters from another EPUB; move the existing output and translated directories first"
-            )
-        return
-
-    existing = chapter_files(OUTPUT_DIR)
-    if not existing:
-        return
-    if len(existing) != len(chapters):
-        raise ValueError(
-            "output cannot be safely associated with this EPUB; move the existing output and translated directories first"
-        )
-    for path, chapter in zip(existing, chapters, strict=True):
-        current = read_json(path)
-        if any(current.get(key) != chapter.get(key) for key in ("id", "source", "title", "text")):
-            raise ValueError(
-                "output cannot be safely associated with this EPUB; move the existing output and translated directories first"
-            )
-def verify_existing_translations(chapters) -> None:
-    translated_dir = ROOT / "translated"
-    by_id = {int(chapter["id"]): chapter for chapter in chapters}
-    for path in chapter_files(translated_dir):
-        translated = read_json(path)
-        chapter = by_id.get(int(translated.get("id", -1)))
-        if chapter is None or any(
-            translated.get(key) != chapter.get(key) for key in ("source", "title", "text")
-        ):
-            raise ValueError(
-                "translated contains results from another EPUB; move the existing output and translated directories first"
-            )
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Extract chapters from an EPUB")
     parser.add_argument("epub", type=Path, help="path to the source EPUB")
@@ -137,22 +98,32 @@ def main() -> int:
     if not chapters:
         raise ValueError("No chapter entries were found in the EPUB table of contents")
     fingerprint = file_sha256(args.epub)
-    OUTPUT_DIR.mkdir(exist_ok=True)
-    verify_existing_output(chapters, fingerprint)
-    verify_existing_translations(chapters)
-
-    for chapter in chapters:
-        filename = f"{chapter['id']:04d}.json"
-        atomic_write_json(OUTPUT_DIR / filename, chapter)
-
-    atomic_write_json(
-        OUTPUT_DIR / "book.json",
-        {
-            "source_epub": str(args.epub.resolve()),
-            "fingerprint": fingerprint,
-            "chapter_count": len(chapters),
-        },
-    )
+    settings = load_settings(require_llm=False)
+    with connect(settings) as db:
+        book = db.execute("""
+            INSERT INTO books (slug,title) VALUES (%s,%s)
+            ON CONFLICT (slug) DO UPDATE SET title=excluded.title
+            RETURNING id, fingerprint
+        """, (settings.reader_book_id, settings.reader_book_title)).fetchone()
+        if book["fingerprint"] and book["fingerprint"] != fingerprint:
+            raise ValueError("Book slug belongs to another EPUB")
+        existing = db.execute("""
+            SELECT chapter_id AS id, source_path AS source, title, source_text AS text
+            FROM chapters WHERE book_id=%s ORDER BY chapter_id
+        """, (book["id"],)).fetchall()
+        if existing:
+            if len(existing) != len(chapters) or any(
+                any(row[k] != chapter[k] for k in row)
+                for row, chapter in zip(existing, chapters)
+            ):
+                raise ValueError("Book slug belongs to different chapters")
+        else:
+            db.cursor().executemany("""
+                INSERT INTO chapters (book_id, chapter_id, source_path, title, source_text)
+                VALUES (%s,%s,%s,%s,%s)
+            """, [(book["id"], c["id"], c["source"], c["title"], c["text"]) for c in chapters])
+        db.execute("UPDATE books SET fingerprint=%s, source_epub=%s, updated_at=now() WHERE id=%s",
+                   (fingerprint, str(args.epub.resolve()), book["id"]))
 
     total_words = sum(c["word_count"] for c in chapters)
 

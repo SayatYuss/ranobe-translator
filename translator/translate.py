@@ -19,12 +19,10 @@ from glossary import Glossary
 from llm import LLMClient
 from prompts import (
     TERM_EXTRACTION_PROMPT,
-    TRANSLATION_PROMPT,
     build_translation_prompt,
     parse_translation_response,
 )
-from reader_sync import send_glossary, send_translation
-from storage import atomic_write_json, is_translated, load_chapters
+from storage import connect, publish, load_chapters
 from validator import validate_translation
 
 
@@ -43,7 +41,6 @@ def configure_logging(path: Path) -> None:
 
 def select_chapters(
     chapters: list[dict[str, Any]],
-    translated_dir: Path,
     chapter_id: int | None = None,
     from_id: int | None = None,
     to_id: int | None = None,
@@ -75,7 +72,7 @@ def select_chapters(
         selected = [
             chapter
             for chapter in selected
-            if not is_translated(translated_dir / f"{int(chapter['id']):04d}.json")
+            if not chapter["translation"]
         ]
     if next_count is not None:
         selected = selected[:next_count]
@@ -83,14 +80,9 @@ def select_chapters(
 
 
 def status_counts(settings: Settings) -> tuple[int, int, int, int]:
-    chapters = load_chapters(settings.source_dir)
-    translated = errors = 0
-    for chapter in chapters:
-        target = settings.translated_dir / f"{int(chapter['id']):04d}.json"
-        if is_translated(target):
-            translated += 1
-        elif target.exists():
-            errors += 1
+    chapters = load_chapters(settings)
+    translated = sum(bool(c["translation"]) for c in chapters)
+    errors = sum(bool(c["error"] and not c["translation"]) for c in chapters)
     return len(chapters), translated, len(chapters) - translated, errors
 
 
@@ -111,7 +103,7 @@ def print_terms(chapter_id: int, label: str, terms: dict[str, str]) -> None:
 
 
 def translate_one(
-    chapter: dict[str, Any], settings: Settings, glossary: Glossary, show_glossary: bool = False
+    chapter: dict[str, Any], settings: Settings, glossary: Glossary, system_prompt: str, show_glossary: bool = False
 ) -> dict[str, Any]:
     started = time.monotonic()
     client = LLMClient(settings)
@@ -119,7 +111,7 @@ def translate_one(
     prompt = build_translation_prompt(str(chapter["title"]), str(chapter["text"]), matching_terms)
     if show_glossary:
         print_terms(chapter["id"], "В запросе на перевод", matching_terms)
-    generated = client.generate(prompt=prompt, system=TRANSLATION_PROMPT)
+    generated = client.generate(prompt=prompt, system=system_prompt)
     translated_title, translation = parse_translation_response(generated.content)
     warnings = validate_translation(str(chapter["text"]), translation)
     result = {
@@ -136,30 +128,7 @@ def translate_one(
     if generated.usage:
         result["usage"] = generated.usage
 
-    target = settings.translated_dir / f"{int(chapter['id']):04d}.json"
-    atomic_write_json(target, result)
-
-    try:
-        send_translation(
-            settings.reader_server_url,
-            settings.reader_api_token,
-            settings.reader_book_id,
-            settings.reader_book_title,
-            result,
-            timeout=settings.reader_server_timeout,
-            max_retries=0,
-        )
-        result["reader_sync_status"] = "synced"
-        result["reader_synced_at"] = datetime.now(UTC).isoformat()
-    except (ConnectionError, OSError, RuntimeError, ValueError) as error:
-        result["reader_sync_status"] = "error"
-        result["reader_sync_error"] = str(error)
-        logger.warning(
-            "Reader synchronization failed for chapter %s: %s",
-            chapter["id"],
-            error,
-        )
-    atomic_write_json(target, result)
+    publish(settings, result)
 
     if settings.glossary_enabled and settings.glossary_auto_update:
         try:
@@ -173,45 +142,27 @@ def translate_one(
             logger.warning("Term extraction failed for chapter %s: %s", chapter["id"], error, exc_info=True)
     elif show_glossary:
         console.print(f"Глава {chapter['id']} · Извлечение терминов отключено")
-    if settings.glossary_enabled:
-        try:
-            send_glossary(
-                settings.reader_server_url,
-                settings.reader_api_token,
-                settings.reader_book_id,
-                settings.reader_book_title,
-                glossary.terms,
-                timeout=settings.reader_server_timeout,
-            )
-            result["reader_glossary_sync_status"] = "synced"
-        except (ConnectionError, OSError, RuntimeError, ValueError) as error:
-            result["reader_glossary_sync_status"] = "error"
-            result["reader_glossary_sync_error"] = str(error)
-            logger.warning("Reader glossary synchronization failed: %s", error)
-        atomic_write_json(target, result)
     return result
 
 
 def save_error(chapter: dict[str, Any], settings: Settings, error: Exception) -> None:
-    target = settings.translated_dir / f"{int(chapter['id']):04d}.json"
-    error_data = {
-        **chapter,
-        "status": "error",
-        "error_type": type(error).__name__,
-        "error": str(error),
-        "failed_at": datetime.now(UTC).isoformat(),
-        "translation_model": settings.llm_model,
-    }
-    if is_translated(target):
-        target = target.with_suffix(".error.json")
-    atomic_write_json(target, error_data)
+    with connect(settings) as db:
+        db.execute("""
+            INSERT INTO translation_errors (book_id, chapter_id, error_type, error, translation_model)
+            VALUES (%s,%s,%s,%s,%s)
+        """, (chapter["book_id"], chapter["id"], type(error).__name__, str(error), settings.llm_model))
 
 
 def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glossary: bool = False) -> int:
     if not chapters:
         console.print("[green]Nothing to translate.[/green]")
         return 0
-    glossary = Glossary(settings.glossary_path, settings.glossary_enabled)
+    with connect(settings) as db:
+        book = db.execute("SELECT translation_prompt FROM books WHERE id=%s", (chapters[0]["book_id"],)).fetchone()
+    if not book or not book["translation_prompt"].strip():
+        raise ValueError("Missing translation prompt for this book")
+    system_prompt = book["translation_prompt"]
+    glossary = Glossary(settings, chapters[0]["book_id"])
     concurrency = settings.translation_concurrency
     if settings.glossary_enabled and settings.glossary_auto_update and concurrency > 1:
         concurrency = 1
@@ -234,18 +185,8 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glo
             for index, chapter in enumerate(chapters):
                 progress.update(task, description=f"Chapter {chapter['id']}: {chapter['title']}")
                 try:
-                    result = translate_one(chapter, settings, glossary, show_glossary)
+                    result = translate_one(chapter, settings, glossary, system_prompt, show_glossary)
                     durations.append(float(result["duration_seconds"]))
-                    if result.get("reader_sync_status") == "error":
-                        console.print(
-                            f"[yellow]Chapter {chapter['id']} was saved locally but reader sync failed: "
-                            f"{result['reader_sync_error']}[/yellow]"
-                        )
-                    if result.get("reader_glossary_sync_status") == "error":
-                        console.print(
-                            f"[yellow]Glossary was not synchronized: "
-                            f"{result['reader_glossary_sync_error']}[/yellow]"
-                        )
                     progress.update(
                         task,
                         last=durations[-1],
@@ -267,7 +208,7 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glo
                 for offset in range(0, len(chapters), concurrency):
                     batch = chapters[offset : offset + concurrency]
                     futures: dict[Future[dict[str, Any]], dict[str, Any]] = {
-                        executor.submit(translate_one, chapter, settings, glossary, show_glossary): chapter
+                        executor.submit(translate_one, chapter, settings, glossary, system_prompt, show_glossary): chapter
                         for chapter in batch
                     }
                     for future in as_completed(futures):
@@ -276,16 +217,6 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glo
                         try:
                             result = future.result()
                             durations.append(float(result["duration_seconds"]))
-                            if result.get("reader_sync_status") == "error":
-                                console.print(
-                                    f"[yellow]Chapter {chapter['id']} was saved locally but reader sync failed: "
-                                    f"{result['reader_sync_error']}[/yellow]"
-                                )
-                            if result.get("reader_glossary_sync_status") == "error":
-                                console.print(
-                                    f"[yellow]Glossary was not synchronized: "
-                                    f"{result['reader_glossary_sync_error']}[/yellow]"
-                                )
                             progress.update(
                                 task,
                                 last=durations[-1],
@@ -334,9 +265,9 @@ def main() -> int:
         if args.status:
             show_status(settings)
             return 0
-        chapters = load_chapters(settings.source_dir)
+        chapters = load_chapters(settings)
         selected = select_chapters(
-            chapters, settings.translated_dir, chapter_id=args.chapter, from_id=args.from_id,
+            chapters, chapter_id=args.chapter, from_id=args.from_id,
             to_id=args.to_id, next_count=args.next_count, all_chapters=args.all, force=args.force,
         )
         total, translated, remaining, errors = status_counts(settings)

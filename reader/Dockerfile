@@ -8,6 +8,8 @@ WORKDIR /app
 RUN groupadd --system reader \
     && useradd --system --gid reader --home-dir /app reader
 
+RUN pip install --no-cache-dir "psycopg[binary]>=3.2,<4"
+
 COPY server.py database.py ./
 COPY web/ ./web/
 
@@ -19,4 +21,4 @@ USER reader
 EXPOSE 8080
 VOLUME ["/app/data"]
 
-CMD ["python", "server.py", "--host", "0.0.0.0", "--port", "8080", "--database", "/app/data/reader.db"]
+CMD ["python", "server.py", "--host", "0.0.0.0", "--port", "8080"]
