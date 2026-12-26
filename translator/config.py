@@ -49,14 +49,9 @@ class Settings:
     target_language: str
     glossary_enabled: bool
     glossary_auto_update: bool
-    reader_server_url: str
-    reader_server_timeout: float
-    reader_api_token: str
+    database_url: str
     reader_book_id: str
     reader_book_title: str
-    source_dir: Path = ROOT / "output"
-    translated_dir: Path = ROOT / "translated"
-    glossary_path: Path = ROOT / "glossary.json"
     log_path: Path = ROOT / "logs/translation.log"
 
 
@@ -66,6 +61,10 @@ def load_settings(require_llm: bool = True, model: str | None = None) -> Setting
     api_key = os.getenv("LLM_API_KEY", "").strip()
     if require_llm and not api_key:
         raise ValueError("LLM_API_KEY is not configured")
+
+    for name in ("DATABASE_URL", "READER_BOOK_ID"):
+        if not os.getenv(name, "").strip():
+            raise ValueError(f"{name} is not configured")
 
     return Settings(
         llm_base_url=base_url,
@@ -80,11 +79,7 @@ def load_settings(require_llm: bool = True, model: str | None = None) -> Setting
         target_language=os.getenv("TARGET_LANGUAGE", "ru").strip(),
         glossary_enabled=_bool("GLOSSARY_ENABLED", True),
         glossary_auto_update=_bool("GLOSSARY_AUTO_UPDATE", True),
-        reader_server_url=os.getenv(
-            "READER_SERVER_URL", "http://127.0.0.1:8080"
-        ).strip(),
-        reader_server_timeout=_float("READER_SERVER_TIMEOUT", 10, 1),
-        reader_api_token=os.getenv("READER_API_TOKEN", "").strip(),
-        reader_book_id=os.getenv("READER_BOOK_ID", "default").strip(),
+        database_url=os.environ["DATABASE_URL"],
+        reader_book_id=os.environ["READER_BOOK_ID"].strip(),
         reader_book_title=os.getenv("READER_BOOK_TITLE", "Imported book").strip(),
     )

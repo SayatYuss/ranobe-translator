@@ -1,16 +1,13 @@
-from pathlib import Path
+from config import load_settings
 from statistics import mean, median
 
 from storage import load_chapters
 
 
-ROOT = Path(__file__).resolve().parent
-
 def main() -> int:
-    chapters = load_chapters(ROOT / "output")
-    if not chapters:
-        print("No extracted chapters found in output")
-        return 1
+    chapters = load_chapters(load_settings(require_llm=False))
+    for chapter in chapters:
+        chapter["word_count"] = len(chapter["text"].split())
     chapters.sort(key=lambda chapter: chapter["word_count"])
     counts = [chapter["word_count"] for chapter in chapters]
 

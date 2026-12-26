@@ -1,54 +1,46 @@
-from __future__ import annotations
-
-import json
-import os
-import tempfile
-from pathlib import Path
-from typing import Any
+import psycopg
+from psycopg.rows import dict_row
 
 
-def read_json(path: Path) -> dict[str, Any]:
-    with path.open(encoding="utf-8") as file:
-        data = json.load(file)
-    if not isinstance(data, dict):
-        raise ValueError(f"Expected a JSON object in {path}")
-    return data
+def connect(settings):
+    return psycopg.connect(settings.database_url, row_factory=dict_row)
 
 
-def atomic_write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-    )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            json.dump(data, file, ensure_ascii=False, indent=2)
-            file.write("\n")
-            file.flush()
-            os.fsync(file.fileno())
-        temporary.replace(path)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
+def load_chapters(settings):
+    with connect(settings) as db:
+        rows = db.execute("""
+            SELECT c.book_id, c.chapter_id AS id, c.title, c.source_path AS source,
+                   c.source_text AS text, t.translation, t.translated_title,
+                   EXISTS (SELECT 1 FROM translation_errors e
+                           WHERE e.book_id=c.book_id AND e.chapter_id=c.chapter_id) AS error,
+                   b.source_epub, b.fingerprint
+            FROM books b JOIN chapters c ON c.book_id=b.id
+            LEFT JOIN translations t ON t.book_id=c.book_id AND t.chapter_id=c.chapter_id AND t.published
+            WHERE b.slug=%s ORDER BY c.chapter_id
+        """, (settings.reader_book_id,)).fetchall()
+    if not rows:
+        raise ValueError(f"No chapters for {settings.reader_book_id}")
+    return rows
 
 
-def chapter_files(directory: Path) -> list[Path]:
-    return sorted(
-        (path for path in directory.glob("*.json") if path.stem.isdigit()),
-        key=lambda path: int(path.stem),
-    )
-
-
-def load_chapters(directory: Path) -> list[dict[str, Any]]:
-    chapters = [read_json(path) for path in chapter_files(directory)]
-    return sorted(chapters, key=lambda chapter: int(chapter["id"]))
-
-
-def is_translated(path: Path) -> bool:
-    if not path.exists():
-        return False
-    data = read_json(path)
-    return data.get("status") == "translated" and bool(
-        str(data.get("translation", "")).strip()
-    )
+def publish(settings, result):
+    key = (result["book_id"], result["id"])
+    usage = result.get("usage") or {}
+    with connect(settings) as db:
+        original = db.execute("""
+            SELECT source_text, title, source_path FROM chapters
+            WHERE book_id=%s AND chapter_id=%s FOR UPDATE
+        """, key).fetchone()
+        if not original or tuple(original.values()) != (result["text"], result["title"], result["source"]):
+            raise ValueError("Chapter changed during translation")
+        db.execute("""
+            UPDATE translations SET published=false WHERE book_id=%s AND chapter_id=%s AND published
+        """, key)
+        db.execute("""
+            INSERT INTO translations (book_id, chapter_id, translated_title, translation, published,
+                translation_model, translated_at, warnings, duration_seconds, retry_count,
+                prompt_tokens, completion_tokens, total_tokens)
+            VALUES (%s,%s,%s,%s,true,%s,%s,%s,%s,%s,%s,%s,%s)
+        """, (*key, result["translated_title"], result["translation"], result["translation_model"],
+              result["translated_at"], result["warnings"], result["duration_seconds"], result["retry_count"],
+              usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens")))
