@@ -256,9 +256,13 @@ class ReaderHandler(BaseHTTPRequestHandler):
         timestamp = now()
         with connect() as database:
             book_id = self.upsert_book(database, book, timestamp)
-            database.execute("DELETE FROM glossary WHERE book_id = %s", (book_id,))
+            database.execute(
+                "DELETE FROM glossary WHERE book_id = %s AND NOT (source = ANY(%s))",
+                (book_id, list(terms)),
+            )
             database.cursor().executemany(
-                "INSERT INTO glossary (book_id, source, target) VALUES (%s, %s, %s)",
+                """INSERT INTO glossary (book_id, source, target) VALUES (%s, %s, %s)
+                   ON CONFLICT (book_id, source) DO UPDATE SET target = excluded.target""",
                 ((book_id, source, target) for source, target in terms.items()),
             )
         self.send_json({"saved": len(terms), "book": book["id"]})
@@ -326,13 +330,16 @@ class ReaderHandler(BaseHTTPRequestHandler):
         with connect() as database:
             rows = database.execute(
                 """
-                SELECT glossary.source, glossary.target
+                SELECT glossary.source, glossary.target, glossary.gender
                 FROM glossary JOIN books ON books.id = glossary.book_id
                 WHERE books.slug = %s ORDER BY glossary.source
                 """,
                 (slug,),
             ).fetchall()
-        return {row["source"]: row["target"] for row in rows}
+        return {
+            row["source"]: f'{row["target"]} (пол: {row["gender"]})' if row["gender"] else row["target"]
+            for row in rows
+        }
 
     def get_progress(self, user_id: int, slug: str) -> dict:
         with connect() as database:
