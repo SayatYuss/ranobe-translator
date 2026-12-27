@@ -19,7 +19,6 @@ from glossary import Glossary
 from llm import LLMClient
 from prompts import (
     build_translation_prompt,
-    parse_translation_response,
 )
 from storage import connect, publish, load_chapters
 from validator import validate_translation
@@ -115,7 +114,7 @@ def translate_one(
         console.print(f"Глава {chapter['id']} · {text}", markup=False, highlight=False)
 
     generated = client.generate(prompt=prompt, system=system_prompt, trace=print_exchange if show_prompt else None)
-    translated_title, translation, new_terms = parse_translation_response(generated.content)
+    translated_title, translation, new_terms = generated.translated_title, generated.translation, generated.terms
     warnings = validate_translation(str(chapter["text"]), translation)
     result = {
         **chapter,

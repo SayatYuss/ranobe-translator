@@ -33,9 +33,20 @@ def build_translation_prompt(
 
 
 def parse_translation_response(response: str) -> tuple[str, str, object]:
-    data = json.loads(response)
+    response = response.strip()
+    # Preserve literal line breaks inside the translated text.
+    data, end = json.JSONDecoder(strict=False).raw_decode(response)
     if not isinstance(data, dict):
         raise ValueError("LLM response must be a JSON object")
+    remainder = response[end:].strip()
+    if remainder:
+        # Gemini sometimes returns the glossary as a separate JSON object.
+        if remainder.startswith(","):
+            remainder = remainder[1:].lstrip()
+        terms = json.loads(remainder)
+        if "terms" in data or not isinstance(terms, dict) or terms.keys() != {"terms"}:
+            raise ValueError("Unexpected extra data after translation")
+        data["terms"] = terms["terms"]
     title = data.get("translated_title")
     body = data.get("translation")
     if not isinstance(title, str) or not title.strip():

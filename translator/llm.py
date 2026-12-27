@@ -17,11 +17,14 @@ from openai import (
 )
 
 from config import Settings
+from prompts import parse_translation_response
 
 
 @dataclass(frozen=True)
 class GenerationResult:
-    content: str
+    translated_title: str
+    translation: str
+    terms: object
     finish_reason: str | None
     usage: dict[str, int] | None
     retries: int
@@ -63,6 +66,13 @@ class LLMClient:
                 content = choice.message.content
                 if not content or not content.strip():
                     raise RuntimeError("LLM returned an empty response")
+                try:
+                    title, translation, terms = parse_translation_response(content)
+                except ValueError:
+                    if attempt >= self.settings.translation_max_retries:
+                        raise
+                    time.sleep(self._retry_delay(attempt, None))
+                    continue
                 usage = None
                 if response.usage is not None:
                     usage = {
@@ -71,7 +81,9 @@ class LLMClient:
                         if (value := getattr(response.usage, key, None)) is not None
                     }
                 return GenerationResult(
-                    content=content.strip(),
+                    translated_title=title,
+                    translation=translation,
+                    terms=terms,
                     finish_reason=choice.finish_reason,
                     usage=usage,
                     retries=attempt,
