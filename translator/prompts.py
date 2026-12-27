@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 
-TERM_EXTRACTION_PROMPT = """Извлеки из английского оригинала и русского перевода только новые устойчивые термины: имена, локации, фракции, расы, навыки, классы, артефакты, ранги и игровую терминологию. Не включай обычные слова. Верни только JSON-объект вида {"English term": "Русский термин"}. Если новых терминов нет, верни {}."""
+import json
 
 
 def strip_repeated_heading(title: str, text: str) -> str:
@@ -32,13 +32,14 @@ def build_translation_prompt(
     )
 
 
-def parse_translation_response(response: str) -> tuple[str, str]:
-    prefix = "ПЕРЕВЕДЁННЫЙ ЗАГОЛОВОК:"
-    first_line, separator, rest = response.strip().partition("\n")
-    if not first_line.upper().startswith(prefix):
-        raise ValueError("LLM response does not contain a translated title")
-    title = first_line[len(prefix) :].strip()
-    body = rest.strip() if separator else ""
-    if not title or not body:
-        raise ValueError("LLM response has an empty title or chapter text")
-    return title, body
+def parse_translation_response(response: str) -> tuple[str, str, object]:
+    data = json.loads(response)
+    if not isinstance(data, dict):
+        raise ValueError("LLM response must be a JSON object")
+    title = data.get("translated_title")
+    body = data.get("translation")
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("Missing or invalid translated_title")
+    if not isinstance(body, str) or not body.strip():
+        raise ValueError("Missing or invalid translation")
+    return title.strip(), body.strip(), data.get("terms")

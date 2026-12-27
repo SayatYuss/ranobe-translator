@@ -18,7 +18,6 @@ from config import Settings, load_settings
 from glossary import Glossary
 from llm import LLMClient
 from prompts import (
-    TERM_EXTRACTION_PROMPT,
     build_translation_prompt,
     parse_translation_response,
 )
@@ -112,7 +111,7 @@ def translate_one(
     if show_glossary:
         print_terms(chapter["id"], "В запросе на перевод", matching_terms)
     generated = client.generate(prompt=prompt, system=system_prompt)
-    translated_title, translation = parse_translation_response(generated.content)
+    translated_title, translation, new_terms = parse_translation_response(generated.content)
     warnings = validate_translation(str(chapter["text"]), translation)
     result = {
         **chapter,
@@ -131,17 +130,19 @@ def translate_one(
     publish(settings, result)
 
     if settings.glossary_enabled and settings.glossary_auto_update:
-        if settings.glossary_request_delay:
-            time.sleep(settings.glossary_request_delay)
         try:
-            new_terms = client.extract_terms(str(chapter["text"]), translation, TERM_EXTRACTION_PROMPT)
+            if not isinstance(new_terms, dict) or any(
+                not source.strip() or not isinstance(target, str) or not target.strip()
+                for source, target in new_terms.items()
+            ):
+                raise ValueError("Expected terms to be an object of non-empty strings")
             if show_glossary:
                 print_terms(chapter["id"], "Получено от ИИ до фильтрации", new_terms)
             glossary.add_new(new_terms)
         except Exception as error:
             if show_glossary:
                 console.print(f"Глава {chapter['id']} · Ошибка обновления глоссария: {type(error).__name__}")
-            logger.warning("Term extraction failed for chapter %s: %s", chapter["id"], error, exc_info=True)
+            logger.warning("Glossary update failed for chapter %s: %s", chapter["id"], error, exc_info=True)
     elif show_glossary:
         console.print(f"Глава {chapter['id']} · Извлечение терминов отключено")
     return result
@@ -163,10 +164,11 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glo
         book = db.execute("SELECT translation_prompt FROM books WHERE id=%s", (chapters[0]["book_id"],)).fetchone()
     if not book or not book["translation_prompt"].strip():
         raise ValueError("Missing translation prompt for this book")
+    update_glossary = settings.glossary_enabled and settings.glossary_auto_update
     system_prompt = book["translation_prompt"]
     glossary = Glossary(settings, chapters[0]["book_id"])
     concurrency = settings.translation_concurrency
-    if settings.glossary_enabled and settings.glossary_auto_update and concurrency > 1:
+    if update_glossary and concurrency > 1:
         concurrency = 1
         console.print("[yellow]Dynamic glossary update requires sequential translation; concurrency set to 1.[/yellow]")
 

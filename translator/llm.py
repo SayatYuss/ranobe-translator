@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import json
 import random
-import re
 import time
 from dataclasses import dataclass
-from typing import Any
 from uuid import uuid4
 
 from openai import (
@@ -46,6 +43,7 @@ class LLMClient:
             try:
                 response = self.client.chat.completions.create(
                     model=self.model,
+                    response_format={"type": "json_object"},
                     messages=[
                         {"role": "system", "content": system},
                         {"role": "user", "content": prompt},
@@ -101,14 +99,3 @@ class LLMClient:
                     pass
         base = self.settings.translation_retry_delay * (2**attempt)
         return base + random.uniform(0, min(base * 0.1, 2))
-
-    def extract_terms(self, source: str, translation: str, system: str) -> dict[str, str]:
-        result = self.generate(
-            prompt=f"ОРИГИНАЛ:\n{source}\n\nПЕРЕВОД:\n{translation}",
-            system=system,
-        )
-        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", result.content.strip())
-        data: Any = json.loads(content)
-        if not isinstance(data, dict):
-            raise ValueError("Term extraction response is not a JSON object")
-        return {str(key): str(value) for key, value in data.items()}
