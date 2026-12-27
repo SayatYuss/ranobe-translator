@@ -20,6 +20,28 @@ from config import Settings
 from prompts import parse_translation_response
 
 
+TRANSLATION_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "chapter_translation",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "translated_title": {"type": "string"},
+                "translation": {"type": "string"},
+                "terms": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                },
+            },
+            "required": ["translated_title", "translation", "terms"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
 @dataclass(frozen=True)
 class GenerationResult:
     translated_title: str
@@ -49,7 +71,7 @@ class LLMClient:
                     trace(f"Запрос {attempt + 1}\n[system]\n{system}\n\n[user]\n{prompt}")
                 response = self.client.chat.completions.create(
                     model=self.model,
-                    response_format={"type": "json_object"},
+                    response_format=TRANSLATION_RESPONSE_FORMAT,
                     messages=[
                         {"role": "system", "content": system},
                         {"role": "user", "content": prompt},
