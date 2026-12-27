@@ -131,6 +131,8 @@ def translate_one(
     publish(settings, result)
 
     if settings.glossary_enabled and settings.glossary_auto_update:
+        if settings.glossary_request_delay:
+            time.sleep(settings.glossary_request_delay)
         try:
             new_terms = client.extract_terms(str(chapter["text"]), translation, TERM_EXTRACTION_PROMPT)
             if show_glossary:
@@ -181,6 +183,8 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glo
         task = progress.add_task(
             "Translating", total=len(chapters), last=0.0, average=0.0, retries=0
         )
+        interval = settings.translation_delay_every_chapters
+        delay = settings.translation_request_delay
         if concurrency == 1:
             for index, chapter in enumerate(chapters):
                 progress.update(task, description=f"Chapter {chapter['id']}: {chapter['title']}")
@@ -201,12 +205,15 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glo
                     logger.error("Chapter %s failed: %s", chapter["id"], error, exc_info=True)
                     console.print(f"[red]Chapter {chapter['id']} failed: {error}[/red]")
                 progress.advance(task)
-                if index < len(chapters) - 1 and settings.translation_request_delay:
-                    time.sleep(settings.translation_request_delay)
+                completed = index + 1
+                if delay and completed < len(chapters) and completed % interval == 0:
+                    time.sleep(delay)
         else:
             with ThreadPoolExecutor(max_workers=concurrency) as executor:
-                for offset in range(0, len(chapters), concurrency):
-                    batch = chapters[offset : offset + concurrency]
+                offset = 0
+                while offset < len(chapters):
+                    size = min(concurrency, interval - offset % interval) if delay else concurrency
+                    batch = chapters[offset : offset + size]
                     futures: dict[Future[dict[str, Any]], dict[str, Any]] = {
                         executor.submit(translate_one, chapter, settings, glossary, system_prompt, show_glossary): chapter
                         for chapter in batch
@@ -233,8 +240,9 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glo
                             logger.error("Chapter %s failed: %s", chapter["id"], error, exc_info=True)
                             console.print(f"[red]Chapter {chapter['id']} failed: {error}[/red]")
                         progress.advance(task)
-                    if offset + concurrency < len(chapters) and settings.translation_request_delay:
-                        time.sleep(settings.translation_request_delay)
+                    offset += len(batch)
+                    if delay and offset < len(chapters) and offset % interval == 0:
+                        time.sleep(delay)
 
     if durations:
         console.print(f"Average chapter time: {sum(durations) / len(durations):.1f}s")

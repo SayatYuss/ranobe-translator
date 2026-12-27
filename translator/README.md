@@ -31,6 +31,8 @@ TRANSLATION_CONCURRENCY=1
 TRANSLATION_MAX_RETRIES=3
 TRANSLATION_RETRY_DELAY=15
 TRANSLATION_REQUEST_DELAY=2
+TRANSLATION_DELAY_EVERY_CHAPTERS=1
+GLOSSARY_REQUEST_DELAY=0
 SOURCE_LANGUAGE=en
 TARGET_LANGUAGE=ru
 GLOSSARY_ENABLED=true
@@ -39,6 +41,10 @@ DATABASE_URL=postgresql://postgres@192.168.1.201:5432/novel_current
 READER_BOOK_ID=defiance-of-the-fall-1
 READER_BOOK_TITLE=Defiance of the Fall, Book 1
 ```
+
+`GLOSSARY_REQUEST_DELAY` задаёт паузу в секундах перед запросом на извлечение терминов. При значении 0 запрос отправляется сразу после сохранения перевода.
+
+После каждых `TRANSLATION_DELAY_EVERY_CHAPTERS` обработанных глав переводчик ждёт `TRANSLATION_REQUEST_DELAY` секунд перед следующей главой. В счёт входят и главы с ошибками. После последней главы паузы нет. Чтобы отключить паузы между главами, задайте `TRANSLATION_REQUEST_DELAY=0`.
 
 При автоматическом обновлении глоссария перевод всегда выполняется последовательно. Установите `GLOSSARY_AUTO_UPDATE=false`, если требуется настроенная параллельность. Увеличение параллельности может привести к ограничениям провайдера.
 

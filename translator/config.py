@@ -45,6 +45,8 @@ class Settings:
     translation_max_retries: int
     translation_retry_delay: float
     translation_request_delay: float
+    translation_delay_every_chapters: int
+    glossary_request_delay: float
     source_language: str
     target_language: str
     glossary_enabled: bool
@@ -75,6 +77,8 @@ def load_settings(require_llm: bool = True, model: str | None = None) -> Setting
         translation_max_retries=_int("TRANSLATION_MAX_RETRIES", 3),
         translation_retry_delay=_float("TRANSLATION_RETRY_DELAY", 15),
         translation_request_delay=_float("TRANSLATION_REQUEST_DELAY", 2),
+        translation_delay_every_chapters=_int("TRANSLATION_DELAY_EVERY_CHAPTERS", 1, 1),
+        glossary_request_delay=_float("GLOSSARY_REQUEST_DELAY", 0),
         source_language=os.getenv("SOURCE_LANGUAGE", "en").strip(),
         target_language=os.getenv("TARGET_LANGUAGE", "ru").strip(),
         glossary_enabled=_bool("GLOSSARY_ENABLED", True),
