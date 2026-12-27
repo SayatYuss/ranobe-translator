@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -38,9 +39,11 @@ class LLMClient:
             max_retries=0,
         )
 
-    def generate(self, prompt: str, system: str) -> GenerationResult:
+    def generate(self, prompt: str, system: str, trace: Callable[[str], None] | None = None) -> GenerationResult:
         for attempt in range(self.settings.translation_max_retries + 1):
             try:
+                if trace:
+                    trace(f"Запрос {attempt + 1}\n[system]\n{system}\n\n[user]\n{prompt}")
                 response = self.client.chat.completions.create(
                     model=self.model,
                     response_format={"type": "json_object"},
@@ -53,6 +56,8 @@ class LLMClient:
                 if not response.choices:
                     raise RuntimeError("LLM response has no choices")
                 choice = response.choices[0]
+                if trace and choice.message.content is not None:
+                    trace(f"Ответ {attempt + 1}\n[assistant]\n{choice.message.content}")
                 if choice.finish_reason == "length":
                     raise RuntimeError("LLM response was truncated")
                 content = choice.message.content

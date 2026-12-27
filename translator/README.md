@@ -64,6 +64,8 @@ python stats.py
 
 Системный промпт хранится в `books.translation_prompt` для каждой книги. Переводчик читает его один раз при запуске. Изменения вступают в силу в следующем запуске.
 
+Флаг `--show-prompt` выводит в терминал сообщения `system` и `user` и исходный текст ответа модели для каждой попытки, включая повторы. Например, `python translate.py --next 1 --show-prompt`.
+
 ```bash
 python translate.py --status
 python translate.py --chapter 3

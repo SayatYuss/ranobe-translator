@@ -102,7 +102,8 @@ def print_terms(chapter_id: int, label: str, terms: dict[str, str]) -> None:
 
 
 def translate_one(
-    chapter: dict[str, Any], settings: Settings, glossary: Glossary, system_prompt: str, show_glossary: bool = False
+    chapter: dict[str, Any], settings: Settings, glossary: Glossary, system_prompt: str,
+    show_glossary: bool = False, show_prompt: bool = False,
 ) -> dict[str, Any]:
     started = time.monotonic()
     client = LLMClient(settings)
@@ -110,7 +111,10 @@ def translate_one(
     prompt = build_translation_prompt(str(chapter["title"]), str(chapter["text"]), matching_terms)
     if show_glossary:
         print_terms(chapter["id"], "В запросе на перевод", matching_terms)
-    generated = client.generate(prompt=prompt, system=system_prompt)
+    def print_exchange(text: str) -> None:
+        console.print(f"Глава {chapter['id']} · {text}", markup=False, highlight=False)
+
+    generated = client.generate(prompt=prompt, system=system_prompt, trace=print_exchange if show_prompt else None)
     translated_title, translation, new_terms = parse_translation_response(generated.content)
     warnings = validate_translation(str(chapter["text"]), translation)
     result = {
@@ -156,7 +160,9 @@ def save_error(chapter: dict[str, Any], settings: Settings, error: Exception) ->
         """, (chapter["book_id"], chapter["id"], type(error).__name__, str(error), settings.llm_model))
 
 
-def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glossary: bool = False) -> int:
+def run_translation(
+    chapters: list[dict[str, Any]], settings: Settings, show_glossary: bool = False, show_prompt: bool = False
+) -> int:
     if not chapters:
         console.print("[green]Nothing to translate.[/green]")
         return 0
@@ -191,7 +197,7 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glo
             for index, chapter in enumerate(chapters):
                 progress.update(task, description=f"Chapter {chapter['id']}: {chapter['title']}")
                 try:
-                    result = translate_one(chapter, settings, glossary, system_prompt, show_glossary)
+                    result = translate_one(chapter, settings, glossary, system_prompt, show_glossary, show_prompt)
                     durations.append(float(result["duration_seconds"]))
                     progress.update(
                         task,
@@ -217,7 +223,9 @@ def run_translation(chapters: list[dict[str, Any]], settings: Settings, show_glo
                     size = min(concurrency, interval - offset % interval) if delay else concurrency
                     batch = chapters[offset : offset + size]
                     futures: dict[Future[dict[str, Any]], dict[str, Any]] = {
-                        executor.submit(translate_one, chapter, settings, glossary, system_prompt, show_glossary): chapter
+                        executor.submit(
+                            translate_one, chapter, settings, glossary, system_prompt, show_glossary, show_prompt
+                        ): chapter
                         for chapter in batch
                     }
                     for future in as_completed(futures):
@@ -264,6 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--force", action="store_true", help="replace successful translations")
     parser.add_argument("--model", help="override LLM_MODEL")
     parser.add_argument("--show-glossary", action="store_true", help="show terms sent to and received from the model")
+    parser.add_argument("--show-prompt", action="store_true", help="print system and user prompts and raw model replies")
     return parser
 
 
@@ -285,7 +294,7 @@ def main() -> int:
             f"Total: {total}; translated: {translated}; remaining: {remaining}; "
             f"errors: {errors}; selected: {len(selected)}; model: {settings.llm_model}"
         )
-        return run_translation(selected, settings, args.show_glossary)
+        return run_translation(selected, settings, args.show_glossary, args.show_prompt)
     except KeyboardInterrupt:
         console.print("\n[yellow]Stopped. Completed chapters are saved.[/yellow]")
         return 130
