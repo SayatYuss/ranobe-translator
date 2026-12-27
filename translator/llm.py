@@ -6,6 +6,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Any
+from uuid import uuid4
 
 from openai import (
     APIConnectionError,
@@ -35,6 +36,7 @@ class LLMClient:
         self.client = OpenAI(
             base_url=settings.llm_base_url,
             api_key=settings.llm_api_key,
+            default_headers={"x-agent-session": uuid4().hex},
             timeout=settings.llm_timeout,
             max_retries=0,
         )
