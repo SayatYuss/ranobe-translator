@@ -29,7 +29,7 @@ TRANSLATION_RESPONSE_FORMAT = {
             "type": "object",
             "properties": {
                 "translated_title": {"type": "string"},
-                "translation": {"type": "array", "items": {"type": "string"}},
+                "translation": {"type": "string"},
                 "terms": {
                     "type": "object",
                     "additionalProperties": {"type": "string"},
@@ -64,9 +64,7 @@ class LLMClient:
             max_retries=0,
         )
 
-    def generate(
-        self, prompt: str, system: str, expected_paragraphs: int, trace: Callable[[str], None] | None = None
-    ) -> GenerationResult:
+    def generate(self, prompt: str, system: str, trace: Callable[[str], None] | None = None) -> GenerationResult:
         for attempt in range(self.settings.translation_max_retries + 1):
             try:
                 if trace:
@@ -91,7 +89,7 @@ class LLMClient:
                 if not content or not content.strip():
                     raise RuntimeError("LLM returned an empty response")
                 try:
-                    title, translation, terms = parse_translation_response(content, expected_paragraphs)
+                    title, translation, terms = parse_translation_response(content)
                 except ValueError:
                     if attempt >= self.settings.translation_max_retries:
                         raise

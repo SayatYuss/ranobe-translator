@@ -18,26 +18,21 @@ def strip_repeated_heading(title: str, text: str) -> str:
 
 def build_translation_prompt(
     title: str, text: str, glossary_terms: dict[str, str]
-) -> tuple[str, int]:
+) -> str:
     glossary = "\n".join(
         f"- {source} → {target}" for source, target in glossary_terms.items()
     )
     if not glossary:
         glossary = "(в этой главе совпадений нет)"
     body = strip_repeated_heading(title, text)
-    paragraphs = [p.strip() for p in body.split("\n\n") if p.strip()]
-    if not paragraphs:
-        raise ValueError("Chapter has no text after removing the repeated heading")
-    body = "\n\n".join(paragraphs)
-    prompt = (
+    return (
         f"Название главы: {title}\n\n"
         f"Глоссарий:\n{glossary}\n\n"
-        f"Текст главы ({len(paragraphs)} абзацев):\n{body}"
+        f"Текст главы:\n{body}"
     )
-    return prompt, len(paragraphs)
 
 
-def parse_translation_response(response: str, expected_paragraphs: int) -> tuple[str, str, object]:
+def parse_translation_response(response: str) -> tuple[str, str, object]:
     response = response.strip()
     # Preserve literal line breaks inside the translated text.
     data, end = json.JSONDecoder(strict=False).raw_decode(response)
@@ -56,10 +51,6 @@ def parse_translation_response(response: str, expected_paragraphs: int) -> tuple
     body = data.get("translation")
     if not isinstance(title, str) or not title.strip():
         raise ValueError("Missing or invalid translated_title")
-    if not isinstance(body, list):
-        raise ValueError("Expected translation to be an array of paragraphs")
-    if len(body) != expected_paragraphs:
-        raise ValueError(f"Expected {expected_paragraphs} paragraphs, received {len(body)}")
-    if any(not isinstance(p, str) or not p.strip() for p in body):
-        raise ValueError("Translation contains an empty or invalid paragraph")
-    return title.strip(), "\n\n".join(p.strip() for p in body), data.get("terms")
+    if not isinstance(body, str) or not body.strip():
+        raise ValueError("Missing or invalid translation")
+    return title.strip(), body.strip(), data.get("terms")

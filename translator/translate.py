@@ -107,16 +107,13 @@ def translate_one(
     started = time.monotonic()
     client = LLMClient(settings)
     matching_terms = glossary.matching(f"{chapter['title']}\n{chapter['text']}")
-    prompt, expected_paragraphs = build_translation_prompt(str(chapter["title"]), str(chapter["text"]), matching_terms)
+    prompt = build_translation_prompt(str(chapter["title"]), str(chapter["text"]), matching_terms)
     if show_glossary:
         print_terms(chapter["id"], "В запросе на перевод", matching_terms)
     def print_exchange(text: str) -> None:
         console.print(f"Глава {chapter['id']} · {text}", markup=False, highlight=False)
 
-    generated = client.generate(
-        prompt=prompt, system=system_prompt, expected_paragraphs=expected_paragraphs,
-        trace=print_exchange if show_prompt else None,
-    )
+    generated = client.generate(prompt=prompt, system=system_prompt, trace=print_exchange if show_prompt else None)
     translated_title, translation, new_terms = generated.translated_title, generated.translation, generated.terms
     warnings = validate_translation(str(chapter["text"]), translation)
     result = {
