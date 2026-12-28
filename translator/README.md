@@ -50,9 +50,11 @@ READER_BOOK_TITLE=Defiance of the Fall, Book 1
 ## Извлечение и статистика
 
 ```bash
-python main.py book.epub
-python stats.py
+python -m books.import_epub book.epub
+python translator/stats.py
 ```
+
+Команды импорта и экспорта запускайте из корня репозитория. Пути к файлам задаются относительно текущего каталога.
 
 Главы сохраняются в PostgreSQL. Для каждой книги задайте уникальный `READER_BOOK_ID`. Повторный импорт сверяет исходные главы и отпечаток EPUB.
 
@@ -89,19 +91,19 @@ Ctrl+C останавливает выбор новых глав; уже зав�
 После полного перевода:
 
 ```bash
-python export.py --output book.ru.epub
+python -m books.export_epub --output book.ru.epub
 ```
 
 Для книги без сохранённого пути можно явно указать EPUB.
 
 ```bash
-python export.py --book novel-0001-0700.epub --output book.ru.epub
+python -m books.export_epub --book novel-0001-0700.epub --output book.ru.epub
 ```
 
 По умолчанию экспорт запрещён, пока есть непереведённые главы. Для предварительной смешанной версии:
 
 ```bash
-python export.py --allow-partial --output book.partial.ru.epub
+python -m books.export_epub --allow-partial --output book.partial.ru.epub
 ```
 
 Экспорт копирует исходный архив, заменяет только текст и заголовки переведённых глав, обновляет HTML/NCX-оглавление и язык OPF (`ru` для полной книги, `mul` для частичной). Обложка, изображения, CSS, метаданные, порядок чтения и остальные файлы сохраняются. Ответ LLM всегда преобразуется в экранированные XHTML-абзацы и не вставляется как HTML.

@@ -10,13 +10,14 @@ from zipfile import ZIP_STORED, ZipFile
 
 from bs4 import BeautifulSoup
 
-from storage import load_chapters
-from config import load_settings
-from main import file_sha256, extract_chapters
 from ebooklib import epub
+from translator.storage import load_chapters
+from translator.config import load_settings
+
+from .epub_tools import extract_chapters, file_sha256
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent / "translator"
 
 
 def legacy_title_and_body(data: dict) -> tuple[str, str]:
